@@ -2,9 +2,11 @@
   "private": true,
   "description": "엔트리링크 시험",
   "scripts": {
-    "test": "node unit.cjs",
-    "e2e": "node e2e.mjs && node e2e_admin.mjs && node e2e_features.mjs",
-    "load": "node load40.mjs 39"
+    "test": "node --no-warnings unit.mjs && node --no-warnings setup.mjs",
+    "worker": "node --no-warnings worker.mjs",
+    "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs",
+    "big": "node --no-warnings e2e_big.mjs",
+    "mem": "node --no-warnings mem.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.59.1"

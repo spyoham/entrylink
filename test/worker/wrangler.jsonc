@@ -1,0 +1,21 @@
+{
+  // 시험용. server/wrangler.jsonc와 같고 들여다보는 길(probe.js)만 더했다. 배포하지 않는다
+  "$schema": "../../server/node_modules/wrangler/config-schema.json",
+  "name": "entrylink-test",
+  "main": "probe.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // 접속 기록(주소가 들어 있음)을 남기지 않는다
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "TEAM", "class_name": "Team" }, { "name": "INDEX", "class_name": "Index" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Team", "Index"] }],
+  "vars": {
+    "ALLOW_ORIGIN": "https://playentry.org",
+    "MAX_TEAMS": "6",          // 이 서버에 만들 수 있는 팀 수
+    "MAX_MEMBERS": "100",       // 한 팀의 사람 수
+    "MAX_PROJECT_MB": "40",     // 작품 하나의 크기(편집하는 모양으로 잰 글자 수, 100만 개 단위). 엔트리에 저장한 파일의 두 배쯤 된다
+    "MAX_TEAM_MB": "400",       // 한 팀이 쓰는 저장 공간(무료 계정은 모두 합쳐 5GB)
+    "ROWS_PER_DAY": "100000"    // 무료 계정이 하루에 쓸 수 있는 줄 수. 많이 쓴 날은 저장을 더 모아서 한다. 유료면 늘려도 된다
+  }
+}

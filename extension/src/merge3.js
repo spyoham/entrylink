@@ -234,6 +234,7 @@
     return null;
   }
 
+  const HUGE = 12e6; // 셋을 합쳐 이보다 긴 조각은 풀어서 맞춰 보지 않고 한쪽을 고른다(서버 기억)
   // 조각 하나 합치기. pick(묶음 이름 또는 '*') → 't'(받는 쪽) | 'm'(들어오는 쪽) | undefined
   // conflicts: 사람이 골라야 하는 자리 이름. 고르지 않은 자리는 받는 쪽(t)을 남긴다
   function mergeUnit(key, b, t, m, pick = () => undefined) {
@@ -242,7 +243,7 @@
     if (m === b) return { value: t, conflicts: [] };
     const isCode = key.startsWith('code:'), isFunc = key.startsWith('func:');
     const whole = () => ({ value: pick('*') === 'm' ? m : t, conflicts: ['*'] });
-    if (b === null || t === null || m === null) return whole();
+    if (b === null || t === null || m === null || b.length + t.length + m.length > HUGE) return whole();
     try {
       if (isCode && !pick('*')) { const r = mergeCode(b, t, m, pick); if (r === null) return whole(); if (r) return r; }
       const B = JSON.parse(b), T = JSON.parse(t), X = JSON.parse(m);
@@ -258,6 +259,8 @@
         return { value: JSON.stringify({ ...f.value, content: r.value }), conflicts: r.conflicts };
       }
       if (key.endsWith('Order')) return { value: M.stable(M.mergeOrder(B, T, X).value), conflicts: [] };
+      // 종류(그림·글상자)가 다른 오브젝트를 섞으면 어느 쪽도 아닌, 엔트리가 못 여는 것이 된다
+      if (key.startsWith('obj:') && [T, X].some(v => v.objectType !== B.objectType)) return whole();
       const go = (y, z) => (key.startsWith('obj:') ? M.mergeObject(B, y, z) : M.mergeFields(B, y, z));
       let r = go(T, X);
       const conflicts = r.conflict ? ['*'] : [];
@@ -285,8 +288,11 @@
 
   // 블록 id → 그 블록 자신의 내용(붙은 블록·자리 좌표는 뺌)
   function ownIndex(k, v) {
-    const out = new Map();
-    for (const [id, o] of split(threadsOf(k, v)).own) { const { x, y, ...rest } = o; out.set(id, M.stable(rest)); }
+    const out = new Map(), s = split(threadsOf(k, v)), put = (id, o) => { const { x, y, ...rest } = o, t = M.stable(rest); out.set(id, out.has(id) ? out.get(id) + '\n' + t : t); };
+    if (!s.dup) { for (const [id, o] of s.own) put(id, o); return out; }
+    // 같은 번호의 블록이 또 있으면(누가 사본을 끼워 넣음) 사본까지 모두 이어 붙여 견준다
+    const walk = x => { if (Array.isArray(x)) { x.forEach(walk); return; } if (!isBlock(x)) return; const { params, statements, ...rest } = x; put(String(x.id), { ...rest, params: Array.isArray(params) ? params.map(p => (isBlock(p) ? { $: 1 } : p)) : params, ns: Array.isArray(statements) ? statements.length : -1 }); walk(params); walk(statements); };
+    walk(threadsOf(k, v));
     return out;
   }
   // 고친 블록 id 목록(새로 생긴 것 포함)
@@ -303,17 +309,17 @@
     for (const id of a.keys()) if (!b.has(id)) gone.push(id);
     return { hit, gone };
   }
-  // 잠근 블록(안에 든 블록 포함)을 글로. 자리 좌표는 빼므로 묶음째 옮기는 것은 된다
+  // 잠근 블록(안에 든 블록 포함)을 글로. 자리 좌표는 빼므로 묶음째 옮기는 것은 된다. 같은 번호의 블록이 여럿이면 모두 잇는다(사본으로 속이지 못하게)
   function subtree(k, v, id) {
-    let hit = null;
+    const hit = [];
     const walk = x => {
-      if (hit || !x || typeof x !== 'object') return;
+      if (!x || typeof x !== 'object') return;
       if (Array.isArray(x)) { x.forEach(walk); return; }
-      if (isBlock(x) && String(x.id) === id) { const { x: _x, y: _y, ...rest } = x; hit = M.stable(rest); return; }
+      if (isBlock(x) && String(x.id) === id) { const { x: _x, y: _y, ...rest } = x; hit.push(M.stable(rest)); return; }
       walk(x.params); walk(x.statements);
     };
     walk(threadsOf(k, v));
-    return hit;
+    return hit.length ? hit.join('\n') : null;
   }
 
   // 고친 글 m에서 블록 id가 든 묶음만 고치기 전(b)으로 되돌린 글. 그 묶음의 블록이 다른 묶음으로 옮겨 갔으면 나눌 수 없어 null
@@ -329,19 +335,21 @@
   }
 
   // 화면에 보일 줄 목록: 세로로 쌓이는 블록 하나가 한 줄, 값 칸에 든 블록은 그 줄에 들어간다
+  // 번호(id)가 없는 블록도 검토하는 사람 눈에 띄어야 하므로 종류만 있으면 블록으로 친다
+  const looks = v => !!v && typeof v === 'object' && !Array.isArray(v) && typeof v.type === 'string';
   function lines(k, v) {
     const out = [];
-    const inline = (b, f) => { for (const p of b.params || []) if (isBlock(p)) { f(p); inline(p, f); } };
+    const inline = (b, f) => { for (const p of b.params || []) if (looks(p)) { f(p); inline(p, f); } };
     const stack = (list, depth, th) => {
       for (const b of list) {
-        if (!isBlock(b)) continue;
-        const inner = []; inline(b, x => inner.push(String(x.id)));
+        if (!b || typeof b !== 'object') continue;
+        const inner = []; inline(b, x => inner.push(String(x.id ?? '')));
         const { statements, x, y, ...rest } = b;
-        out.push({ id: String(b.id), depth, th, b, inner, sig: M.stable(strip(rest)) });
+        out.push({ id: String(b.id ?? ''), depth, th, b, inner, sig: M.stable(strip(rest)) });
         for (const s of statements || []) if (Array.isArray(s)) stack(s, depth + 1, th);
       }
     };
-    const strip = x => (Array.isArray(x) ? x.map(strip) : isBlock(x) ? (({ id, x: _a, y: _b, statements, ...r }) => ({ ...r, params: strip(r.params) }))(x) : x);
+    const strip = x => (Array.isArray(x) ? x.map(strip) : looks(x) ? (({ id, x: _a, y: _b, statements, ...r }) => ({ ...r, params: strip(r.params) }))(x) : x);
     threadsOf(k, v).forEach(th => { if (Array.isArray(th) && th.length) stack(th, 0, isBlock(th[0]) ? String(th[0].id) : ''); });
     return out;
   }
@@ -370,5 +378,5 @@
     return pairs.map(([x, y]) => (!x ? { op: '+', line: y } : !y ? { op: '-', line: x } : x.sig !== y.sig ? { op: '~', line: y, old: x } : { op: ' ', line: y }));
   }
 
-  return { mergeUnit, mergeAll, mergeThreads, mergeCode, pieces, delta, undoThread, touchedBlocks, ownIndex, subtree, lines, diffLines, threadsOf, isTree, split, isBlock };
+  return { mergeUnit, mergeAll, mergeThreads, mergeCode, pieces, delta, undoThread, touchedBlocks, ownIndex, subtree, lines, diffLines, threadsOf, isTree, split, isBlock, looks };
 });

@@ -1,66 +1,13 @@
-// 실제 만들기 화면(playentry.org/ws/new, 로그인 없음)에서 브라우저 세 개로: 실제 PeerJS 공개 서버 + 실제 WebRTC.
-// 아무것도 저장하지 않는다.   node e2e.mjs [--show]
-import { chromium } from '@playwright/test';
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import url from 'node:url';
-const HERE = path.dirname(url.fileURLToPath(import.meta.url)), EXT = path.resolve(HERE, process.env.EXT || '../extension'), SHOTS = path.join(HERE, 'shots');
-fs.mkdirSync(SHOTS, { recursive: true });
-let pass = 0, fail = 0;
-const ok = (c, n, x) => { if (c) { pass++; console.log('  ok  ', n); } else { fail++; console.log('  FAIL', n, x === undefined ? '' : JSON.stringify(x)?.slice(0, 500)); } };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const until = async (f, ms = 20000) => { const t = Date.now(); let v, e; for (;;) { try { v = await f(); e = null; } catch (x) { e = x; } if (v) return v; if (Date.now() - t > ms) { if (e) console.log('       ', e.message.slice(0, 300)); return null; } await sleep(150); } };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'entrylink-'));
-const users = [];
-let t0;
-async function user(name) {
-  const ctx = await chromium.launchPersistentContext(path.join(tmp, 'u' + users.length), { channel: 'chromium', headless: !process.argv.includes('--show'), viewport: { width: 1400, height: 860 }, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
-  await ctx.addInitScript(() => { try { localStorage.setItem('entrylink-test', '1'); } catch { /* 다른 창 */ } }); // 확장의 안을 들여다보게(src/main.js 끝)
-  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://playentry.org' });
-  const u = { name, ctx, page: ctx.pages()[0] || await ctx.newPage(), errs: [] };
-  u.page.on('pageerror', e => { if (/EtUi|EtNet|entrylink|chrome-extension/.test(e.stack || '')) u.errs.push(e.message); });
-  u.ev = (f, a) => u.page.evaluate(f, a);
-  u.ui = s => u.page.locator('#entrylink-root').locator(s);
-  u.open = async (hash = '') => {
-    await u.page.goto('https://playentry.org/ws/new' + hash, { waitUntil: 'domcontentloaded' });
-    // 엔트리가 "저장하지 않은 작품을 먼저 열까요?"를 물으면 아니요
-    u.page.getByText('아니요', { exact: true }).first().click({ timeout: 20000 }).catch(() => {});
-    await u.page.waitForFunction(() => window.__entrylink && __entrylink.adapter.ready(), null, { timeout: 45000 }).catch(async e => { await u.shot('notready_' + name); console.log('준비 안 됨', await u.ev(() => ({ url: location.href, loaded: !!window.__entrylinkLoaded, api: !!window.__entrylink, entry: typeof Entry, vis: document.visibilityState, txt: document.body.innerText.slice(0, 300) }))); throw e; });
-    await sleep(1500);
-    for (let i = 0; i < 8; i++) { const n = u.page.locator('div.next:visible').first(); if (await n.count()) await n.click({ timeout: 2000 }).catch(() => {}); else { const d = u.page.getByText('완료', { exact: true }).first(); if (await u.page.locator('.tooltipGuide').count() && await d.count()) await d.click({ timeout: 2000 }).catch(() => {}); else break; } await sleep(400); }
-  };
-  // 팀에 들어가기를 누르고 묻는 창마다 들어간다고 답한다
-  u.enter = async () => {
-    await u.ui('button').filter({ hasText: '팀에 들어가기' }).click();
-    for (const t of [/^들어가기$/, /^바꾸고 들어가기$/]) await u.ui('.modal button.main').filter({ hasText: t }).click({ timeout: 2500 }).catch(() => {});
-  };
-  u.panel = async t => { await u.ev(t => __entrylink.ui.open(t), t); };
-  u.state = () => u.ev(() => ({ phase: __entrylink.app.phase, conn: __entrylink.app.conn, busy: __entrylink.app.busyText, st: __entrylink.app.status(), br: __entrylink.app.guest?.br }));
-  u.units = () => u.ev(() => { const a = __entrylink.adapter; a.markAllDirty(); return a.exportUnits(); });
-  u.code = () => u.ev(() => JSON.stringify(Entry.playground.object.script.toJSON()));
-  // 블록 묶음 하나를 지금 오브젝트에 더한다(사람이 놓는 것과 같은 명령)
-  u.add = (blocks, x = 60, y = 60) => u.ev(({ blocks, x, y }) => { const b = JSON.parse(JSON.stringify(blocks)); b[0].x = x; b[0].y = y; Entry.do('addThread', b, Entry.playground.object.script.getThreads().length); }, { blocks, x, y });
-  u.shot = n => u.page.screenshot({ path: path.join(SHOTS, n + '.png') });
-  users.push(u);
-  return u;
-}
-const num = n => ({ type: 'number', params: [String(n)] });
-const move = n => ({ type: 'move_direction', params: [num(n), null] });
-const start = { type: 'when_run_button_click', params: [null] };
-const same = async (...us) => until(async () => { const a = await Promise.all(us.map(u => u.code())); return a.every(x => x === a[0]); }, 15000);
-async function done() { for (const u of users) { if (u.errs.length) ok(false, `${u.name} 페이지 오류 없음`, u.errs); await u.ctx.close().catch(() => {}); } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 잠긴 파일 */ } console.log(`\n${pass} 통과, ${fail} 실패`); process.exit(fail ? 1 : 0); }
-process.on('unhandledRejection', async e => { console.log('멈춤', e); for (const u of users) { try { console.log(u.name, await u.ev(() => __entrylink.app.diagnostics())); await u.shot('stop_' + u.name); } catch { /* 닫힘 */ } } fail++; await done(); });
-
+// 함께 편집·커서·실행·잠금·권한·커밋·브랜치·PR·병합·되돌리기·서버 꺼짐·새로 고침·새는 것: node e2e.mjs [--show]
+import { fs, user, ok, until, sleep, sv, num, move, start, same, done, frames } from './browser.mjs';
 const A = await user('하나'), B = await user('두리'), C = await user('세찬');
 await Promise.all([A.open(), B.open(), C.open()]);
 console.log('■ 팀 만들기와 초대');
-await A.panel();
-await A.ui('[data-n=name]').fill('하나'); await A.ui('[data-n=team]').fill('시험팀');
-await A.ui('button', { }).filter({ hasText: '지금 작품으로 팀 만들기' }).click();
-ok(await until(async () => (await A.state()).phase === 'team', 40000), '팀을 만들고 들어감', await A.state());
-ok(await until(async () => (await A.state()).conn?.state === 'host', 5000), '만든 사람이 중계를 맡음', (await A.state()).conn);
+ok(await A.make('시험팀'), '팀을 만들고 들어감', await A.state());
 await A.shot('1_made');
 await A.ui('button').filter({ hasText: '만들고 복사' }).click();
 const link = await until(() => A.ev(() => navigator.clipboard.readText().catch(() => null)), 5000) || await A.ev(() => __entrylink.app.inviteLink(__entrylink.app.invites()[0]));
-ok(/^https:\/\/playentry\.org\/ws\/new#entrylink=ET2\./.test(link), '초대 링크가 복사됨', link);
+ok(/^https:\/\/playentry\.org\/ws\/new#entrylink=ET3\./.test(link), '초대 링크가 복사됨', link);
 for (const u of [B, C]) {
   if (u === B) { await B.page.goto('about:blank'); await B.open(link.slice(link.indexOf('#'))); ok(await B.ev(() => !location.hash && !sessionStorage.getItem('entrylink-inv')), '초대 링크의 비밀이 주소에 남지 않음'); } else { await C.panel(); await C.ui('[data-n=inv]').fill(link); }
   await until(() => u.ui('[data-n=name]').isVisible(), 8000);
@@ -71,13 +18,12 @@ for (const u of [B, C]) {
 }
 ok(await until(() => A.ev(() => __entrylink.app.guest.people.size === 3), 8000), '세 명이 보임');
 
-if (!process.argv.includes('--handover')) {
 console.log('■ 동시 편집');
-t0 = Date.now();
+let t0 = Date.now();
 await A.add([start, move(11)], 60, 60);
 ok(await until(async () => (await B.code()).includes('"11"') && (await C.code()).includes('"11"')), `하나가 놓은 블록이 모두에게 (${Date.now() - t0}ms)`);
 await Promise.all([A.add([move(21)], 60, 260), B.add([move(22)], 260, 260), C.add([move(23)], 260, 60)]);
-ok(await until(async () => (await Promise.all(users.map(u => u.code()))).every(c => ['"21"', '"22"', '"23"'].every(x => c.includes(x)))), '셋이 동시에 놓아도 모두 남음');
+ok(await until(async () => (await Promise.all([A, B, C].map(u => u.code()))).every(c => ['"21"', '"22"', '"23"'].every(x => c.includes(x)))), '셋이 동시에 놓아도 모두 남음');
 ok(await same(A, B, C), '세 화면의 블록이 같음');
 
 console.log('■ 커서·선택·위치');
@@ -138,8 +84,13 @@ ok(await until(async () => { const x = await B.ui('.modal.big').innerText(); ret
 await B.shot('4_pr');
 const tooEarly = await B.ev(async () => { const p = __entrylink.app.prs()[0]; try { return await __entrylink.app.act('merge', { from: p.from, to: p.to, picks: {}, pr: p.id }); } catch (e) { return e.message; } });
 ok(typeof tooEarly === 'string', '승인 없이는 편집자가 병합 못 함', tooEarly);
-await C.ev(async () => __entrylink.app.act('prReview', { id: __entrylink.app.prs()[0].id, v: 'ok' }));
-await until(() => A.ev(() => __entrylink.app.prs()[0].ok.length === 1));
+// 다른 사람이 화면에서 바뀐 것을 보고 승인한다. 보는 사이에 바뀌면 승인되지 않는다
+await C.panel('pr'); await C.ui('.it.click').first().click(); await C.ui('.modal.big .ln.add').first().waitFor();
+await B.ev(() => { Entry.do('addThread', [{ type: 'when_run_button_click', params: [null], x: 300, y: 200 }], Entry.playground.object.script.getThreads().length); }); await until(() => B.ev(() => !__entrylink.app.status().sending && !__entrylink.app.status().waiting)); await sleep(1500);
+await C.ui('.modal.big button').filter({ hasText: '승인' }).click(); ok(await until(() => C.ui('.toast').filter({ hasText: '보는 사이에 내용이 바뀌었어요' }).count()), '본 뒤에 바뀐 것은 승인되지 않음');
+ok(await A.ev(() => __entrylink.app.prs()[0].ok.length) === 0, '승인 기록 없음'); await C.ui('.x').last().click().catch(() => {});
+await C.panel('pr'); await C.ui('.it.click').first().click(); await C.ui('.modal.big .ln.add').first().waitFor(); await C.ui('.modal.big button').filter({ hasText: '승인' }).click();
+ok(await until(() => A.ev(() => __entrylink.app.prs()[0].ok.length === 1)), '다시 본 뒤 승인'); await C.ui('.x').last().click().catch(() => {});
 await A.panel('pr'); await A.ui('.it.click').first().click(); await A.ui('.mf button').filter({ hasText: '병합' }).click();
 ok(await until(async () => { const c = await A.code(); return c.includes('"77"') && c.includes('"51"'); }), '병합하면 양쪽 편집이 다 들어옴');
 ok(await until(() => B.ev(() => __entrylink.app.prs()[0].state === 'merged')), 'PR이 병합됨으로');
@@ -167,16 +118,23 @@ await A.ev(id => __entrylink.app.act('restore', { br: 'main', commit: id }), fir
 ok(await until(async () => { const [a, c] = [await A.code(), await C.code()]; return a === c && !a.includes('"77"') && a.includes('"31"'); }), '되돌리기가 모두에게');
 
 await B.ev(() => __entrylink.app.go('main')); await until(async () => (await B.state()).br === 'main');
-}
-console.log('■ 중계가 나감');
-await C.ev(() => __entrylink.app.guest.fill());
-await A.page.goto('about:blank'); t0 = Date.now();
-ok(await until(async () => { const s = [await B.state(), await C.state()].map(x => x.conn?.state).sort().join(); return s === 'guest,host'; }, 60000), `남은 사람이 이어받음 (${Date.now() - t0}ms)`, [await B.state(), await C.state()]);
-if (process.argv.includes('--handover')) for (const u of [B, C]) console.log(u.name, (await u.ev(() => __entrylink.app.diagnostics())).split('--- 최근 기록 ---')[1]);
-await B.add([move(61)], 60, 500); await C.add([move(62)], 300, 500);
-ok(await until(async () => (await C.code()).includes('"61"') && (await B.code()).includes('"62"')), '이어받은 뒤에도 함께 편집');
+console.log('■ 서버가 꺼졌다 켜짐');
+await A.add([move(60)], 60, 500); await until(async () => (await C.code()).includes('"60"'));
+await sv.down(); ok(await until(async () => (await Promise.all([A, B, C].map(u => u.state()))).every(x => x.conn.state === 'retry'), 20000), '끊긴 것을 알고 다시 이으려 함', (await A.state()).conn);
+await A.panel('team'); await sleep(400); await A.shot('6_offline'); ok(await A.ui('.st').filter({ hasText: '다시 잇는 중' }).count() > 0, '끊겼다고 보여 줌', await A.ui('.st').innerText());
+await B.add([move(61)], 60, 560); await C.add([move(62)], 300, 500); await sv.up({ vars: { MAX_TEAMS: '20' } }); t0 = Date.now();
+ok(await until(async () => { const c = [await A.code(), await B.code(), await C.code()]; return c.every(x => x === c[0] && ['"60"', '"61"', '"62"'].every(y => x.includes(y))); }, 60000), `끊긴 동안 두 사람이 한 편집이 모두 합쳐짐 (${Date.now() - t0}ms)`, await A.state());
+console.log('■ 새로 고침');
+await A.page.goto('about:blank'); await B.add([move(63)], 420, 420);
 await A.open();
 // 90초 안에 같은 탭에서 다시 열면 스스로 들어간다
-ok(await until(async () => (await A.state()).phase === 'team' && (await A.code()).includes('"61"'), 60000), '나갔던 팀장이 페이지를 다시 열면 스스로 들어와 최신 작품을 받음', await A.state());
+ok(await until(async () => (await A.state()).phase === 'team' && (await A.code()).includes('"63"'), 60000), '나갔던 팀장이 페이지를 다시 열면 스스로 들어와 최신 작품을 받음', await A.state());
 ok(await same(A, B, C), '끝까지 세 화면이 같음');
+console.log('■ 새는 것');
+{ const key = await A.ev(() => ({ keys: [...'x'].length, ex: __entrylink.app.me.key.priv.extractable })); ok(key.ex === false, '비밀 열쇠는 꺼낼 수 없게 저장됨');
+  const inC = frames.filter(f => f[0] === '세찬' && f[1] === 'in').map(f => f[2]).join('\n'), tok = JSON.parse(Buffer.from(link.split('ET3.')[1], 'base64url').toString()).k;
+  ok(!/\b\d{1,3}(\.\d{1,3}){3}\b/.test(inC.replace(/"v":\{.*$/gm, '')) && !/candidate|ice-ufrag|\[?::1\]?/.test(inC), '팀원에게 온 말에 인터넷 주소가 없음');
+  ok(!inC.includes(tok) && !inC.includes('"i/'), '편집자에게 초대장 비밀과 초대장 목록이 안 감'); ok(inC.length > 1000, '본 말의 양', inC.length);
+  const all = frames.filter(f => f[1] === 'out').map(f => f[2]).join('\n'); ok(all.includes('"auth"') && !/"d":"[\w-]{43}"/.test(all), '비밀 열쇠가 서버로 안 감');
+  const dg = await A.ev(() => __entrylink.app.diagnostics()); ok(!dg.includes(sv.host) && !dg.includes(await A.ev(() => __entrylink.app.team.id)) && !dg.includes(tok), '문제 기록에 서버 주소·팀 번호·초대장이 없음'); }
 await done();

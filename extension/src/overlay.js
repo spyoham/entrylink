@@ -6,7 +6,7 @@
   const CSS = `
   :host { all: initial; }
   .box { position: fixed; overflow: hidden; pointer-events: none; z-index: 900; }
-  .cur { position: absolute; left: 0; top: 0; transition: transform .12s linear; will-change: transform; }
+  .cur { position: absolute; left: 0; top: 0; transition: transform .2s linear; will-change: transform; }
   .cur svg { display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
   .tag { position: absolute; left: 13px; top: 15px; font: 700 11px/1.5 "NanumGothic","Malgun Gothic",sans-serif; color: #fff; padding: 0 6px; border-radius: 4px; white-space: nowrap; }
   .sel { position: absolute; border: 2px solid; border-radius: 5px; }
@@ -35,14 +35,14 @@
     window.addEventListener('pointermove', ev => { mouse = { x: ev.clientX, y: ev.clientY }; }, { capture: true, passive: true });
     document.addEventListener('pointerleave', () => { mouse = null; });
 
-    // 같은 오브젝트를 보는 사람이 있을 때만, 움직였을 때만 보낸다. 보는 사람이 많으면 덜 자주 보낸다
+    // 같은 오브젝트를 보는 사람이 있을 때만, 움직였을 때만 보낸다. 팀에 사람이 많으면 덜 자주 보낸다:
+    // 모두가 쉬지 않고 움직여도 서버가 1초에 받는 커서가 40개쯤을 넘지 않는다(무료 한도는 하루 요청 10만 번, 웹소켓 말 20개가 요청 1번)
     function sendCursor() {
       const g = get.guest();
       if (!g || !g.link || !g.client || document.hidden) return;
-      const near = g.near(get.where()).length;
-      if (!near) { lastSent = ''; return; }
+      if (!g.near(get.where()).length) { lastSent = ''; return; }
       const now = Date.now();
-      if (now - lastAt < (near > 12 ? 400 : near > 5 ? 220 : 120)) return;
+      if (now - lastAt < Math.max(150, g.people.size * 25)) return;
       const b = board();
       let c = null;
       if (b && onObject(b)) {

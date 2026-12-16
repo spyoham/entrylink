@@ -18,7 +18,7 @@
   }
   function funcName(f) { // 함수 정의의 이름 칸을 이어 붙인다
     const out = [];
-    const walk = b => { if (!M3.isBlock(b)) return; if (b.type === 'function_field_label') out.push(String(b.params?.[0] ?? '')); else if (b.type === 'function_field_string') out.push('(글자/숫자값)'); else if (b.type === 'function_field_boolean') out.push('<판단값>'); for (const p of b.params || []) walk(p); };
+    const walk = b => { if (!M3.looks(b)) return; if (b.type === 'function_field_label') out.push(String(b.params?.[0] ?? '')); else if (b.type === 'function_field_string') out.push('(글자/숫자값)'); else if (b.type === 'function_field_boolean') out.push('<판단값>'); for (const p of b.params || []) walk(p); };
     const head = (f && Array.isArray(f.content) ? f.content : []).flat().find(b => b && /^function_create/.test(b.type));
     if (head) walk(head.params?.[0]);
     return out.join(' ').trim() || '함수';
@@ -27,14 +27,14 @@
   function text(b, units, objId, depth = 0) {
     const name = namer(units, objId);
     const get = k => (units instanceof Map ? units.get(k) : units[k]);
-    if (!M3.isBlock(b)) return b == null ? '' : String(b);
+    if (!M3.looks(b)) return b == null ? '' : String(b);
     if (depth > 24) return '…';
     const ps = b.params || [];
     if (b.type === 'number' || b.type === 'text' || b.type === 'angle' || b.type === 'positive_number') return String(ps[0] ?? '');
     const fn = /^func_(.+)$/.exec(b.type);
     if (fn) {
       const f = parse(get('func:' + fn[1]));
-      const args = ps.filter(M3.isBlock).map(p => wrap(p, units, objId, depth));
+      const args = ps.filter(M3.looks).map(p => wrap(p, units, objId, depth));
       let i = 0;
       const t = f ? funcName(f).replace(/\(글자\/숫자값\)|<판단값>/g, m => args[i++] ?? m) : '(없는 함수)';
       return `${t}${i < args.length ? ' ' + args.slice(i).join(' ') : ''}`;
@@ -46,7 +46,7 @@
     if (typeof tpl !== 'string') return `${b.type}${ps.length ? ` (${ps.filter(p => p != null).map(p => wrap(p, units, objId, depth)).join(', ')})` : ''}`;
     const one = i => {
       const v = ps[i], s = schema && schema.params && schema.params[i];
-      if (M3.isBlock(v)) return wrap(v, units, objId, depth);
+      if (M3.looks(v)) return wrap(v, units, objId, depth);
       if (s && (s.type === 'Indicator' || s.type === 'LineBreak')) return '';
       if (s && s.type === 'Text') return String(s.text ?? '');
       if (v == null) return s && s.type && /Dropdown/.test(s.type) ? '[대상 없음]' : '';
@@ -57,7 +57,7 @@
     };
     return tpl.replace(/%(\d+)/g, (_, n) => one(+n - 1)).replace(/\s+/g, ' ').trim() || b.type;
   }
-  const wrap = (p, units, objId, depth) => { if (!M3.isBlock(p)) return String(p); const t = text(p, units, objId, depth + 1); return /^(number|text|angle|positive_number)$/.test(p.type) ? t : /^(function_field)/.test(p.type) ? t : `(${t})`; };
+  const wrap = (p, units, objId, depth) => { if (!M3.looks(p)) return String(p); const t = text(p, units, objId, depth + 1); return /^(number|text|angle|positive_number)$/.test(p.type) ? t : /^(function_field)/.test(p.type) ? t : `(${t})`; };
   const color = b => { const s = E() && E().block && E().block[b.type]; return (s && typeof s.color === 'string' && s.color) || '#8aa0c8'; };
 
   // 작품 둘을 견주어 사람이 볼 목록으로: [{ key, kind, title, state: 'add'|'del'|'mod', notes: [글], lines: diffLines 결과|null }]

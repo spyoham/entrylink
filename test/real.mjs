@@ -1,0 +1,25 @@
+// 진짜 Cloudflare 실행기(workerd)로 서버를 켠다. wrangler가 이 컴퓨터에서만 돌린다(로그인·배포 없음)
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import url from 'node:url';
+import { create } from './lib.mjs';
+const HERE = path.dirname(url.fileURLToPath(import.meta.url)), SRV = path.resolve(HERE, '../server');
+export const ORIGIN = 'https://playentry.org', KEY = 'test-key-' + 'x'.repeat(24);
+export class Real {
+  constructor(port = 8799) { this.port = port; this.host = 'localhost:' + port; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrylink-srv-')); this.text = ''; }
+  async up({ key = KEY, vars = {} } = {}) {
+    const args = [path.join(SRV, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--local', '--port', String(this.port), '--inspector-port', String(this.port + 1000), '-c', path.join(HERE, 'worker/wrangler.jsonc'), '--persist-to', this.dir, '--show-interactive-dev-session=false'];
+    if (key) args.push('--var', 'CREATE_KEY:' + key);
+    for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);
+    this.p = spawn(process.execPath, args, { cwd: path.join(HERE, 'worker'), env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const s of [this.p.stdout, this.p.stderr]) s.on('data', d => { this.text = (this.text + d).slice(-20000); if (process.env.V) process.stdout.write(d); });
+    for (let i = 0; i < 240; i++) { try { if ((await fetch(`http://${this.host}/`)).ok) return this; } catch { /* 아직 */ } await new Promise(r => setTimeout(r, 250)); }
+    throw new Error('서버가 안 켜짐\n' + this.text);
+  }
+  // 내가 켠 것(과 그 자식)만 끈다
+  kill() { const p = this.p; if (!p) return; this.p = null; if (process.platform === 'win32') { try { execFileSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { p.kill(); } } else p.kill('SIGKILL'); }
+  async down() { const p = this.p; if (!p) return; const end = new Promise(r => p.once('exit', r)); this.kill(); await end; }
+  clean() { try { fs.rmSync(this.dir, { recursive: true, force: true }); } catch { /* 잠긴 파일 */ } }
+  get WS() { return class extends WebSocket { constructor(u) { super(u, { headers: { origin: ORIGIN } }); } }; }
+  make(pub, name, team) { return create({ host: this.host, key: KEY }, { pub, name, team }, (u, o) => fetch(u, { ...o, headers: { ...o.headers, origin: ORIGIN } })); }
+  async probe(t, more = '') { return (await fetch(`http://${this.host}/probe?t=${t}${more}`)).json(); }
+}

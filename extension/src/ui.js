@@ -53,7 +53,7 @@
   .ln.add { background: #eaf8ef; } .ln.add .op { color: #1c7a48; } .ln.del { background: #fdeeee; } .ln.del .op { color: #b92b31; } .ln.mod { background: #fff8e6; } .ln.mod .op { color: #865100; } .ln.skip { color: #99a; background: #fafbfd; }
   .old { color: #b92b31; text-decoration: line-through; margin-right: 8px; }
   .two { display: flex; gap: 10px; } .two > label { flex: 1; min-width: 0; border: 2px solid #dfe5ef; border-radius: 8px; padding: 8px; margin: 0; cursor: pointer; color: #222; } .two > label.on { border-color: #2e6ff2; background: #f5f9ff; }
-  a { color: #2e5fd0; }`;
+  a { color: #2e5fd0; } .secret { -webkit-text-security: disc; }`;
 
   const el = (tag, attrs, ...kids) => {
     const n = document.createElement(tag);
@@ -69,6 +69,7 @@
   // 안을 통째로 바꾼다. 목록은 펴고 빈 것(null·false)은 건너뛴다
   const fill = (n, ...kids) => { n.textContent = ''; for (const c of kids.flat(3)) if (c != null && c !== false && c !== '') n.append(c); };
   const ago = t => { const s = (Date.now() - t) / 1000; return s < 60 ? '방금' : s < 3600 ? `${Math.floor(s / 60)}분 전` : s < 86400 ? `${Math.floor(s / 3600)}시간 전` : s < 86400 * 7 ? `${Math.floor(s / 86400)}일 전` : new Date(t).toLocaleDateString('ko-KR', { year: '2-digit', month: 'short', day: 'numeric' }); };
+  const until = t => { const h = (t - Date.now()) / 36e5; return h <= 0 ? '기한 지남' : h < 24 ? `${Math.ceil(h)}시간 남음` : `${Math.ceil(h / 24)}일 남음`; };
   const ROLE = { owner: '팀장', admin: '관리자', editor: '편집', viewer: '보기', none: '내보냄' };
   const roleName = r => (r.scope ? `편집(담당 ${r.scope.objs.length}개)` : ROLE[r.role] || r.role);
 
@@ -212,7 +213,7 @@
       out.push(el('h4', {}, `접속 중 ${mids.size}명`));
       for (const p of on.sort((a, b) => (b.sid === g.sid) - (a.sid === g.sid) || (a.br === g.br ? 0 : 1) - (b.br === g.br ? 0 : 1))) {
         const r = g.roster.get(p.mid) || {}, x = p.where || {}, same = p.br === g.br;
-        out.push(el('div', { class: 'it row' + (same && x.object && p.sid !== g.sid ? ' click' : ''), title: '누르면 그 오브젝트로 갑니다', onclick: () => same && p.sid !== g.sid && app.follow(x) }, el('span', { class: 'dot', style: `background:${person(p.mid).color}` }), el('div', { class: 'g' }, el('div', { class: 'nm' }, person(p.mid).name, p.sid === g.sid ? ' (나)' : ''), el('div', { class: 'sub' }, [same ? null : `${p.br || '…'} · `, x.funcName ? `함수 '${x.funcName}' 편집 중` : x.objectName ? `'${x.objectName}' 보는 중` : ''])), x.run && el('span', { class: 'chip p' }, '테스트 실행 중'), p.sid === app.hostSid() && el('span', { class: 'chip', title: '이 사람의 브라우저가 변경을 모아 전달합니다' }, '중계'), el('span', { class: 'chip blue' }, roleName(r))));
+        out.push(el('div', { class: 'it row' + (same && x.object && p.sid !== g.sid ? ' click' : ''), title: '누르면 그 오브젝트로 갑니다', onclick: () => same && p.sid !== g.sid && app.follow(x) }, el('span', { class: 'dot', style: `background:${person(p.mid).color}` }), el('div', { class: 'g' }, el('div', { class: 'nm' }, person(p.mid).name, p.sid === g.sid ? ' (나)' : ''), el('div', { class: 'sub' }, [same ? null : `${p.br || '…'} · `, x.funcName ? `함수 '${x.funcName}' 편집 중` : x.objectName ? `'${x.objectName}' 보는 중` : ''])), x.run && el('span', { class: 'chip p' }, '테스트 실행 중'), el('span', { class: 'chip blue' }, roleName(r))));
       }
       const off = [...g.roster.values()].filter(m => !mids.has(m.mid) && m.role !== 'none');
       if (off.length) out.push(el('h4', {}, `나가 있는 사람 ${off.length}명`), el('div', { class: 'sub', style: 'line-height:1.8' }, off.map(m => m.name).join(', ')));
@@ -260,17 +261,19 @@
       if (!p) return;
       const m = big(`#${p.n} ${p.title}`, `${person(p.by).name} · ${p.from} → ${p.to} · ${ago(p.t)}`);
       const info = el('div'), diff = el('div', {}, el('p', { class: 'note' }, '변경을 불러오는 중…'));
+      let note = '', seen = null; // 화면에 보여 준 내용의 커밋 번호. 다 보여 준 뒤에만 승인할 수 있다
       const draw = () => {
         p = app.prs().find(x => x.id === id);
-        const me = app.guest.role, mine = p.by === app.me.mid, text = el('textarea', { placeholder: '의견 남기기' });
+        const me = app.guest.role, mine = p.by === app.me.mid, text = el('textarea', { placeholder: '의견 남기기', oninput: e => { note = e.target.value; } });
+        text.value = note;
         fill(info, el('div', { class: 'wrap' }, el('span', { class: 'chip ' + prState[p.state][0] }, prState[p.state][1]), p.ok.map(x => el('span', { class: 'chip g' }, person(x).name + ' 승인')), p.no.map(x => el('span', { class: 'chip r' }, person(x).name + ' 수정 요청')), p.stale.map(x => el('span', { class: 'chip y' }, person(x).name + ' 승인(그 뒤 바뀜)'))),
           p.body && el('p', {}, p.body), el('h4', {}, `의견 ${p.comments.length}`), p.comments.map(c => el('div', { class: 'it' }, el('div', {}, who(c.by), el('span', { class: 'sub' }, ' ' + ago(c.t))), el('div', { style: 'white-space:pre-wrap;line-height:1.6' }, c.text))),
-          el('div', { style: 'margin-top:8px' }, text), el('div', { class: 'wrap' }, B('의견 남기기', async () => { await app.act('prComment', { id, text: text.value }); draw(); }),
-            p.state === 'open' && !mine && me.level >= 1 && B('승인', async () => { await app.act('prReview', { id, v: 'ok' }, '승인했어요.'); draw(); }), p.state === 'open' && !mine && me.level >= 1 && B('수정 요청', async () => { await app.act('prReview', { id, v: 'no' }); draw(); })), el('h4', {}, '바뀐 것'));
+          el('div', { style: 'margin-top:8px' }, text), el('div', { class: 'wrap' }, B('의견 남기기', async () => { await app.act('prComment', { id, text: text.value }); note = ''; draw(); }),
+            p.state === 'open' && !mine && me.level >= 1 && B('승인', async () => { await app.act('prReview', { id, v: 'ok', head: seen }, '승인했어요.'); draw(); }, '', { disabled: !seen, title: seen ? '' : '바뀐 것을 다 불러온 뒤에 누를 수 있어요' }), p.state === 'open' && !mine && me.level >= 1 && B('수정 요청', async () => { await app.act('prReview', { id, v: 'no' }); draw(); })), el('h4', {}, '바뀐 것'));
         fill(m.foot, ...[p.state === 'open' && (mine || me.level >= 2) && B('닫기(합치지 않음)', async () => { await app.act('prClose', { id }, 'PR을 닫았어요.'); draw(); }, 'red'), p.state === 'open' && B('브랜치로 이동', async () => { modal?.close(); await app.go(p.from); }), p.state === 'open' && B('병합', () => mergeFlow(p.from, p.to, id), 'main', { disabled: me.level < 1 })].filter(Boolean));
       };
       draw(); fill(m.body, info, diff);
-      try { fill(diff, ...diffView(...await app.prUnits(p))); } catch (e) { fill(diff, el('p', { class: 'note' }, e.message)); }
+      try { const [A, B2, head] = await app.prUnits(p); fill(diff, ...diffView(A, B2)); seen = head; draw(); } catch (e) { fill(diff, el('p', { class: 'note' }, e.message)); }
     }
     function objPicker(title, have) {
       return new Promise(done => {
@@ -280,13 +283,14 @@
       });
     }
     function setTab() {
-      const g = app.guest, me = g.role, out = [];
+      const g = app.guest, me = g.role, out = [], sel = (n, list, def) => el('select', { onchange: e => { form[n] = e.target.value; } }, list.map(([v, t]) => el('option', { value: v, selected: String(v) === String(form[n] || def) }, t)));
       if (me.level >= 2) {
         const role = form.invRole || 'editor';
         out.push(el('div', { class: 'box' }, el('div', { class: 'nm' }, '초대장 만들기'), el('div', { class: 'row', style: 'margin-top:8px' }, el('div', { class: 'g' }, el('select', { onchange: e => { form.invRole = e.target.value; } }, [['editor', '편집'], ['scope', '편집(맡은 오브젝트만)'], ['viewer', '보기만']].map(([v, t]) => el('option', { value: v, selected: v === role }, t)))),
-          B('만들고 복사', async () => { let scope = null, r = form.invRole || 'editor'; if (r === 'scope') { const o = await objPicker('맡길 오브젝트', []); if (!o) return; scope = { objs: o }; r = 'editor'; } const link = await app.makeInvite(r, scope); await copy(link, '초대 링크를 복사했어요. 팀원에게 보내 주세요.'); }, 'main')), el('p', { class: 'note' }, '링크 하나로 여러 명이 들어올 수 있어요. 팀원도 이 확장이 깔려 있어야 해요. 링크를 가진 사람은 누구나 들어오니 공개된 곳에 올리지 마세요.')));
+          B('만들고 복사', async () => { let scope = null, r = form.invRole || 'editor'; if (r === 'scope') { const o = await objPicker('맡길 오브젝트', []); if (!o) return; scope = { objs: o }; r = 'editor'; } const link = await app.makeInvite(r, scope, +(form.invDays || 7), +(form.invMax || 40)); await copy(link, '초대 링크를 복사했어요. 팀원에게 보내 주세요.'); }, 'main')),
+          el('div', { class: 'row', style: 'margin-top:6px' }, el('div', { class: 'g' }, sel('invDays', [[1, '하루 동안'], [7, '7일 동안'], [30, '30일 동안']], 7)), el('div', { class: 'g' }, sel('invMax', [[1, '1명만'], [5, '5명까지'], [40, '40명까지'], [100, '100명까지']], 40))), el('p', { class: 'note' }, '팀원도 이 확장이 깔려 있어야 해요. 링크를 가진 사람은 누구나 들어올 수 있으니 공개된 곳에 올리지 마세요.')));
         const inv = app.invites();
-        if (inv.length) out.push(el('h4', {}, '초대장'), inv.slice(0, 50).map(i => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, roleName({ role: i.d.role, scope: i.d.scope })), el('div', { class: 'sub' }, `${ago(i.t)} · ${i.used}명 들어옴`)), i.d.off ? el('span', { class: 'chip r' }, '없앰') : [i.mine && B('복사', () => copy(app.inviteLink(i), '복사했어요.')), B('없애기', () => app.revoke(i), 'red')])));
+        if (inv.length) out.push(el('h4', {}, '초대장'), inv.slice(0, 50).map(i => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, roleName(i)), el('div', { class: 'sub' }, who(i.by), ` · ${i.used}/${i.max}명 들어옴 · ${until(i.exp)}`)), i.dead ? el('span', { class: 'chip r' }, i.dead) : [i.mine && B('복사', () => copy(app.inviteLink(i.id), '복사했어요.')), B('없애기', () => app.revoke(i), 'red')])));
       }
       out.push(el('h4', {}, '팀원'));
       for (const m of [...g.roster.values()].sort((a, b) => b.level - a.level)) {
@@ -294,8 +298,10 @@
         out.push(el('div', { class: 'it row' }, el('span', { class: 'dot', style: `background:${m.color}` }), el('div', { class: 'g nm' }, m.name, m.mid === app.me.mid ? ' (나)' : ''), can ? el('select', { style: 'width:150px', onchange: async e => { const v = e.target.value; try { let scope = null; if (v === 'scope') { const o = await objPicker(`${m.name}님이 맡을 오브젝트`, m.scope?.objs || []); if (!o) return render(true); scope = { objs: o }; } if (v === 'none' && await ask('내보낼까요?', `${m.name}님은 더 이상 이 팀에 들어올 수 없어요. 그분 브라우저에 이미 받은 작품은 지울 수 없어요.`, [{ label: '내보내기', kind: 'red' }, { label: '취소' }]) !== 0) return render(true); await app.setRole(m.mid, v === 'scope' ? 'editor' : v, scope); } catch (x) { toast(x.message, 'warn'); } render(true); } }, [me.level === 3 && ['admin', '관리자'], ['editor', '편집'], ['scope', '편집(담당만)'], ['viewer', '보기'], ['none', m.role === 'none' ? '내보냄' : '내보내기']].filter(Boolean).map(([v, t]) => el('option', { value: v, selected: v === cur }, t))) : el('span', { class: 'chip blue' }, roleName(m))));
       }
       if (me.level >= 2) out.push(el('h4', {}, 'PR 병합에 필요한 승인 수'), el('select', { onchange: e => app.setApprovals(+e.target.value).catch(x => toast(x.message, 'warn')) }, [0, 1, 2, 3].map(n => el('option', { value: n, selected: n === app.needApprovals() }, n ? n + '명' : '승인 없이도 병합'))), el('p', { class: 'note' }, '관리자는 승인 없이도 병합할 수 있어요.'));
-      out.push(el('h4', {}, '이 컴퓨터'), el('div', { class: 'wrap' }, B('내 열쇠 파일 받기', () => app.exportKey()), B('문제 기록 복사', () => copy(app.diagnostics(), '복사했어요.')), B('팀 작업 끝내기', () => app.leave(), 'red')),
-        el('p', { class: 'note' }, (me.role === 'owner' ? '팀장 권한은 이 브라우저에 저장된 열쇠에 있어요. 브라우저 기록을 지우면 사라지니 열쇠 파일을 꼭 받아 두세요. ' : '다른 컴퓨터에서도 같은 사람으로 들어가려면 열쇠 파일을 쓰세요. ') + '열쇠 파일은 남에게 주면 안 돼요.'));
+      out.push(el('h4', {}, '이 컴퓨터'), el('div', { class: 'wrap' }, B('복구 링크 받기', async () => { await app.recovery(); toast('복구 링크를 파일로 받았어요. 남이 못 보는 곳에 두세요. 전에 받은 것은 이제 못 써요.', '', 8000); }), B('다른 기기 잇기', async () => copy(await app.deviceLink(), '링크를 복사했어요. 10분 안에 내 다른 기기의 엔트리링크에 붙여 넣으세요. 한 번만 쓸 수 있고, 남에게 주면 안 돼요.')), B('다른 기기 모두 끊기', async () => { if (await ask('다른 기기를 모두 끊을까요?', '이 브라우저만 남고, 내 다른 기기와 복구 링크로는 이 팀에 들어올 수 없게 돼요. 컴퓨터를 잃어버렸거나 링크가 샌 것 같을 때 쓰세요.', [{ label: '모두 끊기', kind: 'red' }, { label: '취소' }]) === 0) await app.dropDevices(); }), B('문제 기록 복사', () => copy(app.diagnostics(), '복사했어요.')), B('팀 작업 끝내기', () => app.leave(), 'red')),
+        el('p', { class: 'note' }, (me.role === 'owner' ? '팀장 권한은 이 브라우저에만 있어요. 브라우저 기록을 지우면 사라지니 복구 링크를 꼭 받아 두세요. ' : '브라우저 기록을 지우면 이 팀에 다시 들어올 수 없으니, 필요하면 복구 링크를 받아 두세요. ') + '복구 링크와 기기 링크를 가진 사람은 이 팀에서 내가 돼요.'),
+        el('p', { class: 'note' }, '서버: ' + app.team.host),
+        me.role === 'owner' && el('div', { class: 'wrap' }, B('팀 지우기', async () => { const n = await prompt('팀을 지울까요?', `서버에 있는 작품·기록·팀원이 모두 지워지고 되살릴 수 없어요. 팀원 컴퓨터에 이미 받은 작품은 남아요.\n지우려면 팀 이름 '${app.team.name}'을(를) 적어 주세요.`, '', '지우기'); if (n !== null) await app.delTeam(n.trim()); }, 'red')));
       return out;
     }
     async function copy(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch { await prompt('복사해 주세요', 'Ctrl+C로 복사하세요.', text); } }
@@ -306,13 +312,13 @@
       return [
         el('label', {}, '내 이름'), input('name', { def: app.myName(), maxlength: 20, placeholder: '팀원에게 보일 이름' }),
         teams.length ? el('h4', {}, '내 팀') : null,
-        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), t.old && el('div', { class: 'sub' }, 'v1.0에서 만든 팀이에요. 작품만 꺼내 새 팀을 만들 수 있어요.')), t.old ? B('작품 꺼내기', () => app.salvage(t.team.id)) : B('들어가기', () => app.open(t.team.id, name()), 'main'), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 저장소와 내 열쇠를 지워요. 다시 들어오려면 새 초대장이 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 지우면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
-        el('h4', {}, '초대받았어요'), input('inv', { area: true, placeholder: '초대 링크(또는 열쇠 파일 내용)를 붙여 넣으세요' }), B('팀에 들어가기', () => app.join(val('inv'), name()).then(() => { form.inv = ''; }), 'main wide'),
-        el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }), B('지금 작품으로 팀 만들기', () => app.createTeam(val('team'), name()), 'wide'),
-        el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 서버가 아니라 팀원들의 브라우저에 저장되고, 브라우저끼리 직접 주고받아요.'),
+        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), (t.old || t.why) && el('div', { class: 'sub' }, t.old ? '예전 판(v1)의 팀이에요. 작품을 꺼내 새 팀을 만들 수 있어요.' : t.why)), !t.old && B('들어가기', () => app.open(t.team.id, name()), 'main'), (t.old || t.been) && B('꺼내기', () => app.salvage(t.team.id), '', { title: '이 컴퓨터에 남은 작품을 화면에 꺼냅니다(서버 없이)' }), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 작품 사본과 내 열쇠를 지워요. 서버의 팀은 그대로 있지만, 다시 들어오려면 새 초대장이나 복구 링크가 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 복구 링크가 없으면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
+        el('h4', {}, '초대받았어요'), input('inv', { area: true, placeholder: '초대 링크(또는 복구 링크)를 붙여 넣으세요' }), B('팀에 들어가기', () => app.join(val('inv'), name()).then(() => { form.inv = ''; }), 'main wide'),
+        el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }), el('div', { style: 'margin-top:6px' }, input('where', { class: 'secret', autocomplete: 'off', spellcheck: 'false', placeholder: '만들기 주소 (https://…workers.dev/#…)' })), B('지금 작품으로 팀 만들기', async () => { await app.createTeam(val('team'), name(), val('where')); form.where = form.team = ''; }, 'wide'),
+        el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 만들기 주소의 서버(Cloudflare)에 저장돼요. 만들기 주소는 서버를 올린 사람이 갖고 있어요. ', el('a', { href: 'https://github.com/spyoham/entrylink#서버-올리기', target: '_blank', rel: 'noopener noreferrer' }, '서버 올리는 법')),
       ];
     }
-    const CONN = { search: ['warn', '팀원을 찾는 중…'], guest: ['on', ''], host: ['on', '내 브라우저가 중계하는 중'], solo: ['warn', '다른 팀원과 이어지지 않음 · 혼자 편집 중(나중에 합쳐져요)'], wait: ['warn', '편집 권한이 있는 팀원이 들어오면 시작돼요'], refused: ['bad', ''], off: ['', '']};
+    const CONN = { search: ['warn', '서버에 잇는 중…'], on: ['on', '연결됨'], retry: ['warn', '끊김 · 다시 잇는 중. 고친 것은 이 화면에 있고, 이어지면 보내요'], refused: ['bad', ''], off: ['', ''] };
     const body = f => { try { return f(); } catch (e) { return el('p', { class: 'note' }, '이 화면을 그리지 못했어요: ' + e.message); } }; // 한 탭이 안 그려져도 다른 탭은 쓸 수 있게
     function render(force) {
       const on = app.phase === 'team', st = app.status(), c = CONN[st.state] || ['', ''];
@@ -328,7 +334,7 @@
       if (!on) { fill(panel, el('div', { class: 'head' }, el('div', { class: 'ttl' }, '엔트리링크', close), el('div', { class: 'st' }, '여럿이 한 작품을 함께 만들기')), el('div', { class: 'body' }, home())); return; }
       const tabs = { team: ['사람', teamTab], log: ['기록', logTab], br: ['브랜치', branchTab], pr: ['PR', prTab], set: ['관리', setTab] };
       const open = app.prs().filter(p => p.state === 'open').length;
-      const line = st.paused ? '멈춤: ' + st.paused : st.state === 'guest' ? `연결됨 · 중계 ${person(st.detail).name}` : c[1];
+      const line = st.paused ? '멈춤: ' + st.paused : st.state === 'retry' && I.WHY[st.detail] ? I.WHY[st.detail].m : c[1];
       fill(panel, 
         el('div', { class: 'head' }, el('div', { class: 'ttl' }, `${app.team.name} / ${app.guest.br || ''}`, close), el('div', { class: 'st' }, el('span', { class: dot.className }), line, st.waiting ? ` · 받은 변경 ${st.waiting}개 대기` : '', st.sending ? ' · 보내는 중' : ''),
           el('div', { class: 'tabs' }, Object.entries(tabs).map(([k, [t]]) => el('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(true); } }, k === 'pr' && open ? `${t} ${open}` : t)))),

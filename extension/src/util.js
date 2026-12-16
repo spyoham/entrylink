@@ -64,7 +64,7 @@
   }
   function patch(a, d) {
     if (d == null || typeof d === 'string') return d == null ? null : d;
-    if (a == null) throw new Error('패치할 바탕이 없음');
+    if (a == null || !(d[0] >= 0 && d[1] >= 0 && d[0] + d[1] <= a.length) || typeof d[2] !== 'string') throw new Error('패치할 바탕이 없음');
     return a.slice(0, d[0]) + d[2] + a.slice(a.length - d[1]);
   }
 
