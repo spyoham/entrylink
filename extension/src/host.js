@@ -8,11 +8,12 @@
 })(typeof self !== 'undefined' ? self : this, function (M, U, I, M3, R) {
   'use strict';
   const nn = v => (v === undefined ? null : v);
-  const COLORS = ['#e5484d', '#2e6ff2', '#30a46c', '#b86e00', '#8e4ec6', '#0086b3', '#e93d82', '#0f8f7f', '#a04000', '#3e63dd', '#5b7f00', '#c2298a'];
-  const BR = /^[^\s/|#][^|#]{0,39}$/;
+  const BR = I.BR;
   const fail = m => { throw new Error(m); };
-  const REASON = { role: '보기 권한이라 고칠 수 없어요.', protected: '보호된 브랜치라 바로 고칠 수 없어요. 새 브랜치에서 고친 뒤 PR을 올려 주세요.', scope: '맡은 오브젝트가 아니라 고칠 수 없어요.', lock: '다른 사람이 잠근 부분이에요.' };
+  const LOCK = /^(obj|func|blk):/;
+  const REASON = { role: '보기 권한이라 고칠 수 없어요.', protected: '보호된 브랜치라 바로 고칠 수 없어요. 새 브랜치에서 고친 뒤 PR을 올려 주세요.', scope: '맡은 오브젝트가 아니라 고칠 수 없어요.', lock: '다른 사람이 잠근 부분이에요.', bad: '작품에 넣을 수 없는 내용이에요.' };
   const ORDERS = [['objOrder', 'obj:'], ['varOrder', 'var:'], ['funcOrder', 'func:'], ['msgOrder', 'msg:'], ['sceneOrder', 'scene:'], ['tableOrder', 'table:']];
+  const likeUnit = (a, b) => { try { const x = JSON.parse(a), y = JSON.parse(b); return !!x && !!y && typeof x === 'object' && typeof y === 'object' && Array.isArray(x) === Array.isArray(y) && String(x.id) === String(y.id); } catch { return false; } };
   const sameText = v => (v === null ? null : [v.length, 0, '']); // "그대로"라는 뜻의 패치
 
   // blame에서 바뀐 블록만: i = 방금 w(사람, 때)가 고친 블록들, s = 그 밖에 달라진 것, d = 없어진 것
@@ -27,9 +28,9 @@
     // send(sid, msg): 한 접속에 보내기. ask(sid, m, a): 그 접속에게 물어보기(답은 Promise)
     constructor({ repo, team, send, ask, log = () => {}, now = Date.now, wipEvery = 20000 }) {
       Object.assign(this, { repo, team, send, ask, log, now });
-      this.sess = U.rid(6);
+      this.sess = U.rid(6); repo.addHosted(this.sess);
       this.sessions = new Map(); this.seqs = new Map(); this.old = new Map(); this.pids = new Map(); this.sentWip = new Map(); this.hashes = new Map();
-      this.roster = new Map(); this.q = Promise.resolve(); this.locking = {};
+      this.roster = new Map(); this.q = Promise.resolve(); this.nope = new Map();
       if (wipEvery) this.wipT = setInterval(() => this.pushWips(), wipEvery);
     }
     async start() { await this.refresh(); }
@@ -42,24 +43,17 @@
     tick(L) { L.vv[this.sess] = (L.vv[this.sess] || 0) + 1; L.t = this.now(); return L.vv[this.sess]; }
 
     // ── 들어오고 나가기 ──
-    // 새 팀원이면 초대를 확인해 기록에 올린다. 본인인지(서명)는 통신 쪽(net.js)이 이미 확인했다. 안 되면 까닭을 돌려준다
+    // 새 팀원이면 초대를 확인해 기록에 올린다. 본인인지(서명)는 통신 쪽(net.js)이 이미 확인했다. 안 되면 까닭(I.WHY의 이름)을 돌려준다
     async admit(mid, rec) {
-      const recs = this.repo.recs, had = recs.get('m/' + mid);
-      if (recs.get('c/' + mid)?.d.role === 'none') return '이 팀에서 내보내진 계정이에요.';
-      const name = String(rec?.d?.name || '팀원').trim().slice(0, 20) || '팀원';
-      if (!had || (await I.roleOf(this.team, recs, mid)).role === 'none') {
-        if (!rec || !rec.d || I.midOf(rec.d.pub || '') !== mid) return '팀원 정보가 맞지 않아요.';
-        const inv = rec.d.inv;
-        if (mid !== I.midOf(this.team.owner)) {
-          if (!inv || !String(inv.k).startsWith('i/') || !await I.issuerOk(this.team, recs, inv)) return '초대장이 이 팀의 것이 아니에요.';
-          if (recs.get(inv.k)?.d.off) return '이 초대장은 더 이상 쓸 수 없어요. 새 초대장을 받아 주세요.';
-        }
-        const n = [...recs.keys()].filter(k => k.startsWith('m/')).length;
-        await this.addRecs([{ k: 'm/' + mid, t: this.repo.clock(), by: mid, d: { pub: rec.d.pub, name, color: COLORS[n % COLORS.length], inv } }]);
-      } else if (rec?.d?.name && name !== had.d.name) await this.addRecs([{ ...had, t: this.repo.clock(), d: { ...had.d, name } }]);
-      return null;
+      const recs = this.repo.recs, owner = mid === I.midOf(this.team.owner);
+      if (!rec || rec.k !== 'm/' + mid || !await I.joinOk(this.team, rec)) return 'inv';
+      const inv = rec.d.inv, out = await I.outOf(this.team, recs, mid, inv);
+      if (out === 'kicked') return out;
+      if (!owner && (await I.roleOf(this.team, recs, mid)).level < 0) { if (out) return out; if (!await I.issuerOk(this.team, recs, inv)) return 'inv'; }
+      await this.addRecs([rec]); // 이미 팀원인 사람이 못 쓰는 초대장을 들고 오면 들어가지 않고, 전의 기록이 남는다
+      return this.role(mid).level < 0 ? 'role' : null;
     }
-    join(sid, mid, cid) { this.sessions.set(sid, { sid, mid, cid: cid || sid, br: null, where: null }); }
+    join(sid, mid, cid) { this.nope.clear(); this.sessions.set(sid, { sid, mid, cid: cid || sid, br: null, where: null }); }
     leave(sid) { if (!this.sessions.delete(sid)) return; this.all({ t: 'pr', gone: sid }); }
     pub(s) { return { sid: s.sid, mid: s.mid, br: s.br, where: s.where }; }
 
@@ -68,9 +62,9 @@
       if (!s || !msg || this.stopped) return;
       switch (msg.t) {
         // 커서는 같은 브랜치에서 같은 오브젝트를 보는 사람에게만
-        case 'cur': this.all({ t: 'cur', sid, c: msg.c }, o => o.sid !== sid && o.br === s.br && o.where && s.where && o.where.object === s.where.object); return;
-        case 'where': s.where = msg.where || null; this.all({ t: 'pr', one: this.pub(s) }); return;
-        case 'put': return this.run(() => this.onPut(s, msg)).catch(e => { this.log('put', e); this.send(sid, { t: 'again', pid: msg.pid }); });
+        case 'cur': this.all({ t: 'cur', sid, c: U.cleanCur(msg.c) }, o => o.sid !== sid && o.br === s.br && o.where && s.where && o.where.object === s.where.object); return;
+        case 'where': s.where = U.cleanWhere(msg.where); this.all({ t: 'pr', one: this.pub(s) }); return;
+        case 'put': return this.run(() => this.onPut(s, msg)).catch(e => { this.log('put', e); if (this.pids.get(s.cid) === msg.pid) this.pids.delete(s.cid); this.send(sid, { t: 'again', pid: msg.pid }); });
         case 'hello': return this.run(() => this.hello(s, msg)).catch(e => { this.log('hello', e); this.send(sid, { t: 'err', m: e.message, br: msg.br }); });
       }
     }
@@ -80,7 +74,7 @@
       a = a || {};
       if (!s || this.stopped) fail('아직 들어오지 않았어요.');
       if (m === 'sync') return this.sync(s, a);
-      if (m === 'commits') return (a.ids || []).map(id => this.repo.commits.get(id)).filter(Boolean);
+      if (m === 'commits') return (a.ids || []).map(id => this.repo.commits.get(id)).filter(c => c && !c.my);
       if (m === 'blobs') return this.blobs(a.hs || [], sid);
       if (m === 'wip') return this.repo.wip(a.br);
       if (!/^[a-z]\w*$/i.test(m) || typeof this['do_' + m] !== 'function') fail('모르는 요청: ' + m);
@@ -91,32 +85,39 @@
       const out = {};
       let size = 0;
       for (const [h, v] of await this.repo.localBlobs(hs)) { if (size > 3e6) return out; out[h] = v; size += v.length; }
-      let left = hs.filter(h => !this.repo.has.has(h));
+      const now = this.now();
+      let left = hs.filter(h => !this.repo.has.has(h) && !(this.nope.get(h) > now)); // nope: 방금 모두에게 물었는데 아무도 없던 것. 새 사람이 오면 다시 묻는다
       for (const o of [...this.sessions.values()]) {
         if (!left.length || size > 3e6) break;
-        if (o.sid === except || o.sid === 'local') continue;
+        if (o.sid === except || o.sid === 'local' || o.mute) continue; // mute: 물어도 답이 없던 사람. 또 기다리면 모두가 멈춘다
         try {
           for (const [h, v] of Object.entries(await this.ask(o.sid, 'blobs', { hs: left }) || {})) if (U.sha(v) === h) { out[h] = v; size += v.length; this.repo.addBlob(h, v); }
-        } catch (e) { this.log('조각 묻기', e); }
+        } catch (e) { this.log('조각 묻기', e); if (e.late) o.mute = true; }
         left = left.filter(h => !(h in out));
       }
+      if (size <= 3e6) for (const h of left) this.nope.set(h, now + 60000);
       return out;
     }
 
     // ── 따로 작업한 저장소끼리 만났을 때 ──
     async sync(s, a) {
       const trusted = () => I.canHost(this.role(s.mid));
-      // 서명된 기록은 누가 들고 와도 되고, 나머지(잠금·PR 등)는 혼자서도 중계를 맡을 수 있는 사람 것만 받는다
-      await this.run(() => this.addRecs((a.recs || []).filter(r => r && r.k && (trusted() || I.needsSig(r.k)))));
+      // 서명된 기록(권한·초대·팀원)은 누가 들고 와도 되고, 나머지(잠금·PR 등)는 혼자서도 중계를 맡을 수 있는 사람 것만 받는다
+      await this.run(() => this.addRecs((Array.isArray(a.recs) ? a.recs : []).filter(r => r && typeof r.k === 'string' && (trusted() || I.needsSig(r.k) || r.k.startsWith('m/')))));
       if (trusted() && s.sid !== 'local') {
         const lack = (a.cids || []).filter(id => !this.repo.commits.has(id));
         for (let i = 0; i < lack.length; i += 200) this.newCommits(this.repo.addCommits(await this.ask(s.sid, 'commits', { ids: lack.slice(i, i + 200) })));
         for (const [br, vv] of Object.entries(a.lives || {})) {
+          if (!BR.test(br) || !R.goodVv(vv) || !this.repo.recs.has('b/' + br)) continue;
           const mine = this.repo.wip(br);
           if (mine && R.vvLe(vv, mine.vv)) continue;
+          // 보호된 줄 모르고 따로 고쳐 온 것은 받지 않는다. 그 사람 쪽에서 따로 남긴다(guest.js). 보호된 것을 알던 사람의 중계는 그 규칙을
+          // 지키며 받은 것이므로(승인된 PR 병합, 팀장의 편집) 받는다
+          const knew = (Array.isArray(a.recs) ? a.recs : []).some(r => r && r.k === 'b/' + br && r.d && r.d.protect);
+          if (mine && !knew && this.role(s.mid).level < 2 && this.repo.recs.get('b/' + br).d.protect && (Array.isArray(a.hosted) ? a.hosted : []).some(h => (vv[h] || 0) > (mine.vv[h] || 0))) continue;
           try {
             const w = await this.ask(s.sid, 'wip', { br });
-            if (!w || (w.head && !this.repo.commits.has(w.head))) continue;
+            if (!R.goodWip(w) || (w.head && !this.repo.commits.has(w.head))) continue;
             await this.fetchFrom(s.sid, this.repo.treeOf(w.head, w.ch));
             await this.run(() => this.integrate(br, w, this.role(s.mid)));
           } catch (e) { this.log('따로 작업한 것 합치기', br, e); }
@@ -124,7 +125,7 @@
       }
       const lives = {};
       for (const br of new Set([...this.repo.wips.keys(), ...this.repo.lives.keys()])) lives[br] = this.repo.wip(br);
-      return { recs: [...this.repo.recs.values()], cids: [...this.repo.commits.keys()], lives };
+      return { recs: [...this.repo.recs.values()], cids: this.repo.shared(), lives };
     }
     async fetchFrom(sid, tree) {
       let hs = [...new Set([...tree.values()].flat())].filter(h => h && !this.repo.has.has(h));
@@ -181,7 +182,7 @@
       });
       this.all({ t: 'pr', one: this.pub(s) }, o => o !== s);
     }
-    locks(br) { const pre = 'l/' + br + '/', out = []; for (const [k, r] of this.repo.recs) if (r.d && k.startsWith(pre)) out.push({ target: k.slice(pre.length), ...r.d }); return out; }
+    locks(br) { const pre = 'l/' + br + '/', out = []; for (const [k, r] of this.repo.recs) if (r.d && k.startsWith(pre) && LOCK.test(k.slice(pre.length))) out.push({ ...r.d, target: k.slice(pre.length) }); return out; }
 
     // 그 조각을 고칠 수 없는 까닭. null이면 고칠 수 있음
     deny(mid, br, k, locks = this.locks(br)) {
@@ -216,14 +217,18 @@
     onPut(s, msg) {
       const br = s.br, L = this.repo.lives.get(br);
       if (!L || msg.br !== br || (msg.pid != null && this.pids.get(s.cid) === msg.pid)) return;
-      const ch = {};
+      const ch = {}, denied = {}, conflicts = [], keep = new Set();
+      const bad = k => { denied[k] = 'bad'; keep.add(k); };
       for (const [k, c] of Object.entries(msg.ch || {})) {
+        if (!R.goodKey(k) || !c || typeof c !== 'object') { bad(k); continue; }
         const b = 'full' in c ? nn(c.full) : this.find(br, k, c.b);
         if (b === undefined) { this.send(s.sid, { t: 'again', pid: msg.pid }); return; }
-        ch[k] = { b, m: U.patch(b, c.m) };
+        const m = U.patch(b, c.m);
+        // 작품을 못 열게 만드는 글은 들이지 않는다. 다만 팀을 만들 때부터 그런 모양이 있던(그래도 엔트리가 열던) 것은 고칠 수 있게 둔다
+        if (!R.goodUnit(k, m)) { const was = nn(L.units.get(k)); if (was === null || R.goodUnit(k, was) || !likeUnit(was, m)) { bad(k); continue; } }
+        ch[k] = { b, m };
       }
       const cur = k => nn(L.units.get(k)), locks = this.locks(br);
-      const denied = {}, conflicts = [], keep = new Set();
       for (const k of Object.keys(ch)) { const why = this.deny(s.mid, br, k, locks); if (why) { denied[k] = why; keep.add(k); } }
       // 오브젝트 지우기는 속성·코드·지역 변수를 한 덩어리로: 하나라도 막혔거나 그사이 누가 고쳤으면 통째로 되돌린다
       const varObj = v => { try { const j = JSON.parse(v); return j && j.object != null && j.variableType !== 'list' ? String(j.object) : null; } catch { return null; } };
@@ -330,23 +335,17 @@
     autoCommit(br) { if (!this.repo.lives.has(br) || !this.repo.dirty(br)) return null; const c = this.repo.commit(br, { auto: true }); this.heads([c], this.repo.lives.get(br)); return c; }
     commit(L, opt) { this.tick(L); const c = this.repo.commit(L.br, { t: this.now(), ...opt }); this.heads([c], L); return c; }
     async liveOr(br) { if (!this.repo.branches().some(b => b.name === br)) fail(`'${br}' 브랜치가 없어요.`); return await this.repo.live(br) || fail(`'${br}' 작품을 읽지 못했어요.`); }
-    async rec(s, k, d) { await this.addRecs([{ k, d, t: this.repo.clock(), by: s.mid }]); }
+    async rec(s, k, d) { if (!await this.addRecs([{ k, d, t: this.repo.clock(k), by: s.mid }])) fail('기록하지 못했어요. 글이 너무 길거나 컴퓨터 날짜가 맞지 않을 수 있어요.'); }
     async addRecs(list) {
-      const ok = [];
-      // 권한 기록이 먼저 들어가야 그 권한으로 서명한 초대를 확인할 수 있다
-      for (const r of [...list].sort((a, b) => b.k.startsWith('c/') - a.k.startsWith('c/'))) {
-        if (I.needsSig(r.k) && !await I.issuerOk(this.team, this.repo.recs, r)) continue;
-        if (r.k.startsWith('m/') && (!r.d || I.midOf(r.d.pub || '') !== r.k.slice(2))) continue;
-        if (this.repo.putRec(r)) ok.push(r);
-      }
+      const ok = await I.takeRecs(this.team, this.repo, list);
       if (!ok.length) return 0;
       await this.refresh();
       this.all({ t: 'recs', list: ok });
-      for (const s of [...this.sessions.values()]) if (s.sid !== 'local' && this.repo.recs.get('c/' + s.mid)?.d.role === 'none') { this.send(s.sid, { t: 'kicked' }); this.leave(s.sid); }
+      for (const s of [...this.sessions.values()]) if (this.role(s.mid).level < 0) { if (s.sid === 'local') setTimeout(() => this.send('local', { t: 'kicked' }), 200); else this.send(s.sid, { t: 'kicked' }); this.leave(s.sid); }
       return ok.length;
     }
     // 팀장·관리자가 서명해 보낸 기록(초대·권한·설정)
-    async do_rec(s, { list }) { if (!await this.addRecs(list || [])) fail('권한이 없거나 이미 바뀐 설정이에요.'); return true; }
+    async do_rec(s, { list }) { if (!await this.addRecs((Array.isArray(list) ? list : []).filter(r => r && typeof r.k === 'string' && I.needsSig(r.k)))) fail('권한이 없거나 이미 바뀐 설정이에요.'); return true; }
 
     async do_commit(s, { br, m }) {
       const r = this.need(s, 1, '커밋'), L = await this.liveOr(br);
@@ -356,7 +355,7 @@
     async do_branch(s, { name, from, commit }) {
       this.need(s, 1, '브랜치 만들기');
       name = String(name || '').trim();
-      if (!BR.test(name)) fail('브랜치 이름은 1~40자이고, 빈칸이나 /로 시작하거나 # | 를 쓸 수 없어요.');
+      if (!BR.test(name)) fail('브랜치 이름은 1~40자이고, /로 시작하거나 # | 를 쓸 수 없어요.');
       if (this.repo.branches().some(b => b.name === name)) fail('같은 이름의 브랜치가 있어요.');
       let head = commit;
       if (!head) { await this.liveOr(from); this.autoCommit(from); head = this.repo.headOf(from); }
@@ -383,7 +382,8 @@
     async do_lock(s, { br, target, on, note }) {
       const r = this.need(s, 1, '잠그기');
       target = String(target || '');
-      if (!/^(obj|func|blk):/.test(target)) fail('잠글 수 없는 대상이에요.');
+      if (!LOCK.test(target)) fail('잠글 수 없는 대상이에요.');
+      await this.liveOr(br);
       const key = `l/${br}/${target}`, cur = this.repo.recs.get(key)?.d;
       if (!on) { if (cur && cur.by !== s.mid) this.need(s, 2, '남이 건 잠금 풀기'); await this.rec(s, key, null); return true; }
       if (cur && cur.by !== s.mid) fail('이미 다른 사람이 잠갔어요.');
@@ -458,7 +458,8 @@
       await close(c.id);
       return { ok: true, commit: c.id };
     }
-    async do_restore(s, { br, commit, objs }) {
+    // rescue: 작품이 안 열려서 되돌리는 것. 그때는 잠금을 풀 화면도 없으므로 관리자는 잠금과 상관없이 되돌린다
+    async do_restore(s, { br, commit, objs, rescue }) {
       const role = this.need(s, 1, '되돌리기'), L = await this.liveOr(br);
       if (role.level < 2 && this.repo.recs.get('b/' + br)?.d.protect) fail(REASON.protected);
       if (role.scope && !(objs && objs.every(o => role.scope.objs.includes(o)))) fail(REASON.scope);
@@ -471,10 +472,10 @@
         M.normalize(units);
         for (const [k, v] of units) if (v == null) units.delete(k);
       }
-      this.checkLocks(s.mid, L, units);
+      if (!rescue || role.level < 2) this.checkLocks(s.mid, L, units);
       this.autoCommit(br);
       if (!this.replace(L, units, bl, { by: s.mid }).size) fail('지금 작품과 같아요.');
-      return this.commit(L, { a: s.mid, n: role.name, m: `되돌리기: ${c.m}${objs ? ' (오브젝트만)' : ''}` }).id;
+      return this.commit(L, { a: s.mid, n: role.name, m: `되돌리기: ${c.m.replace(/^(되돌리기: )+/, '').slice(0, 280)}${objs ? ' (오브젝트만)' : ''}` }).id;
     }
 
     async do_prOpen(s, { title, body, from, to }) {
@@ -511,5 +512,5 @@
       }
     }
   }
-  return { Host, COLORS, REASON };
+  return { Host, REASON, LOCK };
 });

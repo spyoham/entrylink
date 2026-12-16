@@ -13,6 +13,7 @@ const users = [];
 let t0;
 async function user(name) {
   const ctx = await chromium.launchPersistentContext(path.join(tmp, 'u' + users.length), { channel: 'chromium', headless: !process.argv.includes('--show'), viewport: { width: 1400, height: 860 }, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
+  await ctx.addInitScript(() => { try { localStorage.setItem('entrylink-test', '1'); } catch { /* 다른 창 */ } }); // 확장의 안을 들여다보게(src/main.js 끝)
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://playentry.org' });
   const u = { name, ctx, page: ctx.pages()[0] || await ctx.newPage(), errs: [] };
   u.page.on('pageerror', e => { if (/EtUi|EtNet|entrylink|chrome-extension/.test(e.stack || '')) u.errs.push(e.message); });
@@ -25,6 +26,11 @@ async function user(name) {
     await u.page.waitForFunction(() => window.__entrylink && __entrylink.adapter.ready(), null, { timeout: 45000 }).catch(async e => { await u.shot('notready_' + name); console.log('준비 안 됨', await u.ev(() => ({ url: location.href, loaded: !!window.__entrylinkLoaded, api: !!window.__entrylink, entry: typeof Entry, vis: document.visibilityState, txt: document.body.innerText.slice(0, 300) }))); throw e; });
     await sleep(1500);
     for (let i = 0; i < 8; i++) { const n = u.page.locator('div.next:visible').first(); if (await n.count()) await n.click({ timeout: 2000 }).catch(() => {}); else { const d = u.page.getByText('완료', { exact: true }).first(); if (await u.page.locator('.tooltipGuide').count() && await d.count()) await d.click({ timeout: 2000 }).catch(() => {}); else break; } await sleep(400); }
+  };
+  // 팀에 들어가기를 누르고 묻는 창마다 들어간다고 답한다
+  u.enter = async () => {
+    await u.ui('button').filter({ hasText: '팀에 들어가기' }).click();
+    for (const t of [/^들어가기$/, /^바꾸고 들어가기$/]) await u.ui('.modal button.main').filter({ hasText: t }).click({ timeout: 2500 }).catch(() => {});
   };
   u.panel = async t => { await u.ev(t => __entrylink.ui.open(t), t); };
   u.state = () => u.ev(() => ({ phase: __entrylink.app.phase, conn: __entrylink.app.conn, busy: __entrylink.app.busyText, st: __entrylink.app.status(), br: __entrylink.app.guest?.br }));
@@ -54,13 +60,13 @@ ok(await until(async () => (await A.state()).conn?.state === 'host', 5000), '만
 await A.shot('1_made');
 await A.ui('button').filter({ hasText: '만들고 복사' }).click();
 const link = await until(() => A.ev(() => navigator.clipboard.readText().catch(() => null)), 5000) || await A.ev(() => __entrylink.app.inviteLink(__entrylink.app.invites()[0]));
-ok(/^https:\/\/playentry\.org\/ws\/new#entrylink=ET1\./.test(link), '초대 링크가 복사됨', link);
+ok(/^https:\/\/playentry\.org\/ws\/new#entrylink=ET2\./.test(link), '초대 링크가 복사됨', link);
 for (const u of [B, C]) {
   if (u === B) { await B.page.goto('about:blank'); await B.open(link.slice(link.indexOf('#'))); } else { await C.panel(); await C.ui('[data-n=inv]').fill(link); }
   await until(() => u.ui('[data-n=name]').isVisible(), 8000);
   await u.ui('[data-n=name]').fill(u.name);
   const t = Date.now();
-  await u.ui('button').filter({ hasText: '팀에 들어가기' }).click();
+  await u.enter();
   ok(await until(async () => (await u.state()).phase === 'team', 60000), `${u.name} 들어옴 (${Date.now() - t}ms)`, await u.state());
 }
 ok(await until(() => A.ev(() => __entrylink.app.guest.people.size === 3), 8000), '세 명이 보임');
@@ -75,7 +81,7 @@ ok(await until(async () => await role(B) === 'admin'), '화면에서 관리자�
 await B.panel('set'); await B.ui('button').filter({ hasText: '만들고 복사' }).click();
 const link2 = await until(() => B.ev(() => { const a = __entrylink.app, i = a.invites().find(x => x.by === a.me.mid); return i ? a.inviteLink(i) : null; }));
 ok(!!link2, '관리자도 초대장을 만듦'); await B.shot('7_admin');
-const D = await user('네오'); await D.open(); await D.panel(); await D.ui('[data-n=inv]').fill(link2); await D.ui('[data-n=name]').fill('네오'); await D.ui('button').filter({ hasText: '팀에 들어가기' }).click();
+const D = await user('네오'); await D.open(); await D.panel(); await D.ui('[data-n=inv]').fill(link2); await D.ui('[data-n=name]').fill('네오'); await D.enter();
 ok(await until(async () => (await D.state()).phase === 'team', 60000), '관리자가 준 초대장으로 들어옴', await D.state());
 await setSel('두리', 'editor');
 ok(await until(async () => await role(B) === 'editor'), '관리자를 편집자로 내림');
@@ -111,12 +117,19 @@ ok(await until(async () => !(await B.code()).includes('"74"')) && !(await A.code
 await A.add([move(75)], 400, 300); ok(await until(async () => (await B.code()).includes('"75"')), '팀장은 고침');
 console.log('■ 열쇠 파일');
 const [dl] = await Promise.all([B.page.waitForEvent('download'), (async () => { await B.panel('set'); await B.ui('button').filter({ hasText: '내 열쇠 파일 받기' }).click(); })()]);
-const key = fs.readFileSync(await dl.path(), 'utf8'); ok(key.startsWith('ETK1.'), '열쇠 파일을 받음');
-const E2 = await user('두리집'); await E2.open(); await E2.panel(); await E2.ui('[data-n=inv]').fill(key); await E2.ui('[data-n=name]').fill('두리'); await E2.ui('button').filter({ hasText: '팀에 들어가기' }).click();
+const key = fs.readFileSync(await dl.path(), 'utf8'); ok(key.startsWith('ETK2.'), '열쇠 파일을 받음');
+const E2 = await user('두리집'); await E2.open(); await E2.panel(); await E2.ui('[data-n=inv]').fill(key); await E2.ui('[data-n=name]').fill('두리'); await E2.enter();
 ok(await until(async () => (await E2.state()).phase === 'team', 60000) && await mid(E2) === await mid(B), '다른 브라우저에서 같은 사람으로', await E2.state());
 console.log('■ 내보내기와 초대장 없애기');
 await A.panel('set'); await setSel('세찬', 'none'); await A.ui('.modal button.red').filter({ hasText: '내보내기' }).click();
 ok(await until(async () => (await C.state()).phase === 'home'), '내보내면 바로 끊김');
 await C.panel(); await C.ui('button').filter({ hasText: '들어가기' }).first().click(); await C.ui('.modal button.main').filter({ hasText: '바꾸고' }).click({ timeout: 5000 }).catch(() => {});
 ok(await until(() => C.ui('.toast').filter({ hasText: '내보내진' }).count(), 30000), '다시 못 들어옴', await C.state());
+// 팀을 잊고 같은 초대 링크로 새 사람인 척 들어오기
+await until(async () => (await C.state()).phase === 'home');
+await C.ev(async () => { const a = __entrylink.app; await a.forget(a.teams()[0].team.id); __entrylink.ui.set('inv', ''); }); ok(await C.ev(() => __entrylink.app.teams().length === 0), '팀 잊기');
+await C.panel(); await C.ui('[data-n=inv]').fill(link); await C.ui('[data-n=name]').fill('새사람'); await C.enter();
+ok(await until(() => C.ui('.toast').filter({ hasText: '더 이상 쓸 수 없어요' }).count(), 40000), '내보낸 사람이 쓴 초대 링크도 막힘', await C.state());
+await until(async () => (await C.state()).phase === 'home'); const link3 = await A.ev(() => __entrylink.app.makeInvite('editor', null)); await C.ev(() => __entrylink.ui.set('inv', '')); await C.panel(); await C.ui('[data-n=inv]').fill(link3); await C.ui('[data-n=name]').fill('돌아온 사람'); await C.enter();
+ok(await until(async () => (await C.state()).phase === 'team', 60000) && await role(C) === 'editor', '새 초대장을 주면 다시 들어옴', await C.state());
 await done();

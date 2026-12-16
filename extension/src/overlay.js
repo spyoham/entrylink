@@ -58,8 +58,10 @@
     }
     function onCursor(sid, c) { let x = curs.get(sid); if (!x) curs.set(sid, x = {}); x.c = c; x.at = Date.now(); }
 
-    const arrow = col => `<svg width="18" height="20" viewBox="0 0 18 20"><path d="M2 1l13.5 9.2-6.3 1.2L5.8 17z" fill="${col}" stroke="#fff" stroke-width="1.4"/></svg>`;
-    const el = (cls, html = '') => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; box.appendChild(d); return d; };
+    // 남에게서 온 값(이름·색)은 글로만 넣고 HTML로 풀지 않는다
+    const svg = (tag, at) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) n.setAttribute(k, at[k]); return n; };
+    const arrow = col => { const s = svg('svg', { width: 18, height: 20, viewBox: '0 0 18 20' }); s.append(svg('path', { d: 'M2 1l13.5 9.2-6.3 1.2L5.8 17z', fill: col, stroke: '#fff', 'stroke-width': 1.4 })); return s; };
+    const el = cls => { const d = document.createElement('div'); d.className = cls; box.appendChild(d); return d; };
     const tag = (name, col) => { const t = document.createElement('span'); t.className = 'tag'; t.textContent = name; if (col) t.style.background = col; return t; };
     const rectOf = (b, id) => { try { const v = b.code.findById(id); const p = v && v.view && (v.view._path || v.view.svgGroup); const r = p && p.getBoundingClientRect(); return r && r.width ? r : null; } catch { return null; } };
     const place = (d, r, o, pad = 3) => { d.hidden = !r; if (r) { d.style.left = r.left - o.left - pad + 'px'; d.style.top = r.top - o.top - pad + 'px'; d.style.width = r.width + pad * 2 - 4 + 'px'; d.style.height = r.height + pad * 2 - 4 + 'px'; } };
@@ -76,7 +78,7 @@
           if (!x || !x.c) continue;
           live.add(p.sid);
           const who = get.person(p.mid);
-          if (!x.el || x.name !== who.name) { if (x.el) x.el.remove(); if (x.sel) x.sel.remove(); x.name = who.name; x.el = el('cur', arrow(who.color)); x.el.append(tag(who.name, who.color)); x.sel = el('sel'); x.sel.style.borderColor = who.color; x.sel.append(tag(who.name, who.color)); }
+          if (!x.el || x.name !== who.name) { if (x.el) x.el.remove(); if (x.sel) x.sel.remove(); x.name = who.name; x.el = el('cur'); x.el.append(arrow(who.color), tag(who.name, who.color)); x.sel = el('sel'); x.sel.style.borderColor = who.color; x.sel.append(tag(who.name, who.color)); }
           const show = x.c.x !== null && m && Date.now() - x.at < 120000;
           x.el.hidden = !show;
           if (show) x.el.style.transform = `translate(${(x.c.x + off[0]) * m.a + m.e - r.left}px, ${(x.c.y + off[1]) * m.d + m.f - r.top}px)`;

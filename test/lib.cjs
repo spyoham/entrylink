@@ -2,7 +2,7 @@
 const path = require('path');
 const { EventEmitter } = require('events');
 globalThis.self = globalThis;
-const EXT = path.resolve(__dirname, '../extension');
+const EXT = path.resolve(__dirname, process.env.EXT || '../extension');
 const M = require(EXT + '/lib/merge.js');
 require(EXT + '/lib/conn.js'); // globalThis.ErcNet
 const U = require(EXT + '/src/util.js'), I = require(EXT + '/src/ident.js'), M3 = require(EXT + '/src/merge3.js'), R = require(EXT + '/src/repo.js');
@@ -30,6 +30,7 @@ class Hub {
       }
       connect(id) {
         const mine = new Conn(), theirs = new Conn();
+        mine.fp = [mine.id, theirs.id]; theirs.fp = [theirs.id, mine.id]; // 실제 연결의 DTLS 지문 대신
         mine.other = theirs; theirs.other = mine; mine.owner = this; theirs.owner = null;
         setTimeout(() => {
           const t = hub.peers.get(id);
@@ -44,14 +45,16 @@ class Hub {
       }
       off(e, f) { return this.removeListener(e, f); }
       destroy() { if (this.destroyed) return; this.destroyed = true; if (hub.peers.get(this.id) === this) hub.peers.delete(this.id); for (const c of [...this.conns]) c.close(); }
-      reconnect() {}
+      reconnect() { setTimeout(() => { const o = hub.peers.get(this.id); if (this.destroyed) return; if (o && o !== this) { this.emit('error', { type: 'unavailable-id' }); this.emit('disconnected'); return; } hub.peers.set(this.id, this); this.disconnected = false; this.emit('open', this.id); }, 1); }
+      // 공개 서버와만 끊김: 이름은 풀리고, 이미 이어진 연결은 그대로
+      drop() { this.disconnected = true; if (hub.peers.get(this.id) === this) hub.peers.delete(this.id); this.emit('disconnected'); }
       // 갑자기 꺼짐: 연결은 끊기지만 공개 서버에는 이름이 한동안(실제로는 1분쯤) 남는다
       crash() { this.frozen = true; for (const c of [...this.conns]) c.close(); setTimeout(() => { if (hub.peers.get(this.id) === this) hub.peers.delete(this.id); }, 2500); }
     };
   }
 }
 class Conn extends EventEmitter {
-  constructor() { super(); this.open = false; this.on('error', () => {}); }
+  constructor() { super(); this.id = Math.random().toString(36).slice(2); this.open = false; this.on('error', () => {}); }
   send(s) { if (!this.open) return; bytes += s.length; msgs++; setImmediate(() => { if (this.other.open) this.other.emit('data', s); }); }
   close() { if (this.closed) return; this.closed = true; this.open = false; this.owner && this.owner.conns.delete(this); setImmediate(() => { this.emit('close'); this.other.close(); }); }
 }
@@ -80,13 +83,14 @@ function project(objs = 3) {
   return M.projectToUnits(p);
 }
 
-const T = { signal: 400, dial: 400, lost: 120, turn: 200, retry: 60, probe: 150, jitter: 40 };
+const prints = conn => conn.fp;
+const T = { ask: 400, signal: 400, dial: 400, lost: 120, turn: 200, retry: 60, probe: 150, jitter: 40 };
 let nUser = 0;
 const users = [];
 class User {
-  constructor(hub, { team, key, name, inv, store, units, log }) {
-    Object.assign(this, { hub, team, name, store: store || new R.MemStore(), toasts: [], denied: [], conflicts: [] });
-    this.me = { key, mid: key.mid, name, inv };
+  constructor(hub, { team, key, name, inv, js, ok, store, units, log }) {
+    Object.assign(this, { hub, team, name, store: store || new R.MemStore(), toasts: [], denied: [], conflicts: [], asides: 0 });
+    this.me = { key, mid: key.mid, name, inv, js, ok };
     this.cid = 'cid' + (++nUser); users.push(this);
     this.ed = new Editor(units);
     this.log = log || ((...a) => { if (process.env.V) console.log(`[${name}]`, ...a); });
@@ -98,24 +102,31 @@ class User {
     const u = await new User(hub, { team, key, name: '팀장', ...opt }).open();
     u.ed.loadAll(units);
     const C = u.repo;
-    C.putRec({ k: 'm/' + key.mid, t: 1, by: key.mid, d: { pub: key.pub, name: '팀장', color: '#e5484d' } });
+    await I.selfRec(team, u.me, C);
     C.putRec({ k: 'b/main', t: 1, by: key.mid, d: { by: key.mid, t: 1 } });
     C.create('main', units, u.me);
     u.br = 'main';
     return u;
   }
-  async invite(role = 'editor', scope = null) { return I.signRec(this.team, this.me.key, 'i/' + U.rid(6), { role, scope }, this.repo.clock()); }
-  async friend(name, role = 'editor', scope = null) { return new User(this.hub, { team: this.team, key: await I.newKey(), name, inv: await this.invite(role, scope) }).open(); }
+  // 초대장 { rec: 기록, jwk: 링크에만 있는 비밀 열쇠 }
+  async invite(role = 'editor', scope = null) { return I.newInvite(this.team, this.me.key, { role, scope }, this.repo.clock()); }
+  // 초대장 없애기(main.js의 offInvite와 같음)
+  async revoke(v, out = null) { const i = this.repo.recs.get(v.rec.k) || v.rec, keep = [...this.repo.recs.values()].filter(r => r.k.startsWith('m/') && r.d.inv && r.d.inv.k === i.k).map(r => r.k.slice(2)).filter(m => m !== out && (this.guest.roster.get(m)?.level ?? -1) >= 0); return this.ask('rec', { list: [await this.sign(i.k, { role: i.d.role, scope: i.d.scope, key: i.d.key, off: true, keep })] }); }
+  async with(name, v) { const key = await I.newKey(); return new User(this.hub, { team: this.team, key, name, inv: v.rec, js: await I.joinSig(this.team, v.jwk, key.mid) }).open(); }
+  async friend(name, role = 'editor', scope = null) { return this.with(name, await this.invite(role, scope)); }
+  async sign(k, d) { return I.signRec(this.team, this.me.key, k, d, this.repo.clock(k)); }
+  // 편집 하나로 모두에게 간 것을 확인할 때
+  setRole(u, role, scope = null) { return I.roleRec(this.team, this.me.key, this.repo.recs, u.me.mid, role, scope, this.repo.clock('c/' + u.me.mid)).then(r => this.ask('rec', { list: [r] })); }
   get c() { return this.guest.client; }
   start(br = 'main') {
     this.br = this.br || br;
     const g = this.guest = new Guest({
       repo: this.repo, team: this.team, me: this.me, adapter: this.ed, cid: this.cid, log: this.log,
-      hooks: { onNote: (k, m) => this.toasts.push(m), onDenied: d => this.denied.push(d), onConflict: k => this.conflicts.push(...k), onApplyError: e => this.toasts.push('오류 ' + e.stack), onKicked: () => { this.kicked = true; this.net.stop(); } },
+      hooks: { onNote: (k, m) => this.toasts.push(m), onDenied: d => this.denied.push(d), onConflict: k => this.conflicts.push(...k), onApplyError: e => this.toasts.push('오류 ' + e.stack), onKicked: () => { this.kicked = true; this.net.stop(); }, onRoster: r => this.net.recheck(r), onAside: () => { this.asides++; } },
     });
     const enter = async link => { await g.attach(link); g.sid = link.sid; await g.enter(this.br); this.ready = true; };
     this.net = new Net({
-      repo: this.repo, team: this.team, me: this.me, cid: this.cid, log: this.log, Peer: this.hub.Peer, time: T,
+      repo: this.repo, team: this.team, me: this.me, cid: this.cid, log: this.log, Peer: this.hub.Peer, time: T, prints,
       hooks: {
         makeHost: async io => { const h = new Host({ repo: this.repo, team: this.team, log: this.log, wipEvery: 100, ...io }); await h.start(); return h; },
         onHost: enter, onGuest: enter, onDown: () => { const n = g.turn(); this.ready = false; g.detach(); return n; }, onMessage: m => g.onMessage(m),
@@ -130,7 +141,7 @@ class User {
   ask(m, a) { return this.guest.ask(m, a); }
   stop() { clearInterval(this.tick); this.net.leaving(); this.net.stop(); this.repo.flush(); this.ready = false; }
   crash() { clearInterval(this.tick); this.net.on = false; const h = this.net.host; if (h) h.stop(); clearInterval(this.net.probeT); if (this.net.room) this.net.room.crash(); if (this.net.peer) this.net.peer.crash(); this.net.host = null; this.net.up = null; this.ready = false; }
-  reopen(hub = this.hub) { const u = new User(hub, { team: this.team, key: this.me.key, name: this.name, inv: this.me.inv, store: this.store }); u.br = this.br; return u.open(); }
+  reopen(hub = this.hub) { const u = new User(hub, { team: this.team, key: this.me.key, name: this.name, inv: this.me.inv, js: this.me.js, ok: this.me.ok, store: this.store }); u.br = this.br; return u.open(); }
 }
 async function until(f, what, ms = 15000) { const t = Date.now(); let e; while (Date.now() - t < ms) { try { if (await f()) return; } catch (x) { e = x; } await sleep(10); } if (process.env.V) for (const u of users) if (u.net && (u.net.on || u.net.host)) console.log('상태', u.name, u.cid, { on: u.net.on, state: u.net.state, slot: u.net.slot, host: !!u.net.host, links: u.net.links.size, room: u.net.room && [u.net.room.id, u.net.room.destroyed, !!u.net.room.frozen, u.hub.peers.get(u.net.room.id) === u.net.room], up: u.net.up && [u.net.up.open, u.net.up.sidThere], looping: u.net.looping, ready: u.ready, client: !!u.c }); throw new Error('기다림 초과: ' + what + (e ? ' ' + e.message : '')); }
 const same = (...us) => { const s = us.map(u => M.stable(u.ed.u)); return s.every(x => x === s[0]); };
@@ -145,4 +156,4 @@ async function test(name, fn) {
 const ok = (c, m, x) => { if (!c) throw new Error(m + (x !== undefined ? ' ' + JSON.stringify(x) : '')); };
 const rejects = async (p, re, m) => { try { await p; } catch (e) { if (re.test(e.message)) return; throw new Error(`${m}: 다른 까닭 "${e.message}"`); } throw new Error(m + ': 막히지 않음'); };
 const done = () => { console.log(`\n${pass} 통과, ${failed} 실패`); process.exit(failed ? 1 : 0); };
-module.exports = { M, U, I, M3, R, Host, Guest, Net, Hub, Editor, User, project, num, blk, thread, sleep, until, same, settled, quiet, test, ok, rejects, done, nn, stats: () => ({ bytes, msgs }) };
+module.exports = { T, prints, Conn, M, U, I, M3, R, Host, Guest, Net, Hub, Editor, User, project, num, blk, thread, sleep, until, same, settled, quiet, test, ok, rejects, done, nn, stats: () => ({ bytes, msgs }) };

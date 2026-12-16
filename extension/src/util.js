@@ -78,5 +78,16 @@
   const gzip = text => pipe(text, new CompressionStream('gzip'));
   const gunzip = async bytes => new TextDecoder().decode(await pipe(bytes, new DecompressionStream('gzip')));
 
-  return { sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
+  // 다른 사람 화면에서 온 값: 쓰는 칸만, 정해진 꼴로 남긴다
+  const short = (x, n = 80) => (typeof x === 'string' ? x.slice(0, n) : '');
+  const cleanWhere = w => {
+    if (!w || typeof w !== 'object') return null;
+    const o = { run: w.run === true };
+    for (const k of ['scene', 'object', 'objectName', 'func', 'funcName', 'mode']) { const v = short(w[k]); if (v) o[k] = v; }
+    return o;
+  };
+  const cleanCur = c => (c && typeof c === 'object' ? { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null } : null);
+  const cleanPerson = p => ({ sid: short(p && p.sid, 40), mid: short(p && p.mid, 40), br: short(p && p.br) || null, where: cleanWhere(p && p.where) });
+
+  return { short, cleanWhere, cleanCur, cleanPerson, sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
 });

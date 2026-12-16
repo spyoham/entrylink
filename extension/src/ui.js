@@ -225,6 +225,7 @@
       return [
         el('div', { class: 'box' }, el('div', { class: 'nm' }, n ? `마지막 커밋 뒤로 ${n}곳 바뀜` : '마지막 커밋 그대로예요'), el('div', { class: 'row', style: 'margin-top:8px' }, el('div', { class: 'g' }, input('msg', { placeholder: '무엇을 바꿨나요?', maxlength: 300 })), B('커밋', async () => { await app.act('commit', { br: g.br, m: val('msg') }, '커밋했어요.'); form.msg = ''; render(true); }, 'main', { disabled: g.role.level < 1 })),
           el('div', { class: 'wrap' }, B('바뀐 것 보기', () => showDiff('마지막 커밋 뒤로 바뀐 것', g.br, async () => [await app.unitsAt(head), await app.unitsOf(g.br)]), '', { disabled: !n }))),
+        app.aside().length ? el('div', { class: 'box' }, el('div', { class: 'nm' }, '팀에 들어가지 못한 내 작업'), el('div', { class: 'sub' }, '지우지 않고 이 컴퓨터에 남겨 두었어요. 지금 작품에 다시 넣을 수 있어요.'), app.aside().map(a => el('div', { class: 'it' }, el('div', {}, `${a.br} · ${ago(a.t)}`), el('div', { class: 'sub' }, a.why || ''), el('div', { class: 'wrap' }, B('바뀐 것 보기', () => showDiff('팀에 들어가지 못한 내 작업', a.br, async () => [await app.unitsAt(a.base || app.repo.lca(app.repo.headOf(g.br), a.id)), await app.unitsAt(a.id)])), a.br === g.br ? B('지금 작품에 넣기', () => app.takeAside(a), 'main') : B(`'${a.br}'(으)로 이동`, () => app.go(a.br)), B('지우기', async () => { if (await ask('지울까요?', '이 작업을 목록에서 지워요.', [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) { app.dropAside(a.id); render(true); } }, 'red'))))) : null,
         el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: auto, onchange: e => { auto = e.target.checked; render(true); } }), '자동 저장도 보기'),
         rows.slice(0, 200).map(c => el('div', { class: 'it click', onclick: () => commitModal(c) }, el('div', { class: 'nm' }, c.m), el('div', { class: 'sub' }, c.a === 'auto' ? (c.n || '자동') : el('span', { style: `color:${person(c.a).color};font-weight:700` }, c.n), ` · ${ago(c.t)} · ${Object.keys(c.ch).filter(k => k.includes(':')).length}곳`, c.p[1] && ' · 병합', c.cf && el('span', { class: 'chip y', style: 'margin-left:6px' }, `겹침 ${c.cf.length}`)))),
       ];
@@ -283,9 +284,9 @@
       if (me.level >= 2) {
         const role = form.invRole || 'editor';
         out.push(el('div', { class: 'box' }, el('div', { class: 'nm' }, '초대장 만들기'), el('div', { class: 'row', style: 'margin-top:8px' }, el('div', { class: 'g' }, el('select', { onchange: e => { form.invRole = e.target.value; } }, [['editor', '편집'], ['scope', '편집(맡은 오브젝트만)'], ['viewer', '보기만']].map(([v, t]) => el('option', { value: v, selected: v === role }, t)))),
-          B('만들고 복사', async () => { let scope = null, r = form.invRole || 'editor'; if (r === 'scope') { const o = await objPicker('맡길 오브젝트', []); if (!o) return; scope = { objs: o }; r = 'editor'; } const link = await app.makeInvite(r, scope); await copy(link, '초대 링크를 복사했어요. 팀원에게 보내 주세요.'); }, 'main')), el('p', { class: 'note' }, '링크 하나로 여러 명이 들어올 수 있어요. 팀원도 이 확장이 깔려 있어야 해요.')));
+          B('만들고 복사', async () => { let scope = null, r = form.invRole || 'editor'; if (r === 'scope') { const o = await objPicker('맡길 오브젝트', []); if (!o) return; scope = { objs: o }; r = 'editor'; } const link = await app.makeInvite(r, scope); await copy(link, '초대 링크를 복사했어요. 팀원에게 보내 주세요.'); }, 'main')), el('p', { class: 'note' }, '링크 하나로 여러 명이 들어올 수 있어요. 팀원도 이 확장이 깔려 있어야 해요. 링크를 가진 사람은 누구나 들어오니 공개된 곳에 올리지 마세요.')));
         const inv = app.invites();
-        if (inv.length) out.push(el('h4', {}, '초대장'), inv.map(i => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, roleName({ role: i.d.role, scope: i.d.scope })), el('div', { class: 'sub' }, `${ago(i.t)} · ${i.used}명 들어옴`)), i.d.off ? el('span', { class: 'chip r' }, '없앰') : [B('복사', () => copy(app.inviteLink(i), '복사했어요.')), B('없애기', () => app.revoke(i), 'red')])));
+        if (inv.length) out.push(el('h4', {}, '초대장'), inv.slice(0, 50).map(i => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, roleName({ role: i.d.role, scope: i.d.scope })), el('div', { class: 'sub' }, `${ago(i.t)} · ${i.used}명 들어옴`)), i.d.off ? el('span', { class: 'chip r' }, '없앰') : [i.mine && B('복사', () => copy(app.inviteLink(i), '복사했어요.')), B('없애기', () => app.revoke(i), 'red')])));
       }
       out.push(el('h4', {}, '팀원'));
       for (const m of [...g.roster.values()].sort((a, b) => b.level - a.level)) {
@@ -305,13 +306,14 @@
       return [
         el('label', {}, '내 이름'), input('name', { def: app.myName(), maxlength: 20, placeholder: '팀원에게 보일 이름' }),
         teams.length ? el('h4', {}, '내 팀') : null,
-        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g nm' }, t.team.name), B('들어가기', () => app.open(t.team.id, name()), 'main'), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 저장소와 내 열쇠를 지워요. 다시 들어오려면 새 초대장이 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 지우면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
+        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), t.old && el('div', { class: 'sub' }, 'v1.0에서 만든 팀이에요. 작품만 꺼내 새 팀을 만들 수 있어요.')), t.old ? B('작품 꺼내기', () => app.salvage(t.team.id)) : B('들어가기', () => app.open(t.team.id, name()), 'main'), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 저장소와 내 열쇠를 지워요. 다시 들어오려면 새 초대장이 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 지우면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
         el('h4', {}, '초대받았어요'), input('inv', { area: true, placeholder: '초대 링크(또는 열쇠 파일 내용)를 붙여 넣으세요' }), B('팀에 들어가기', () => app.join(val('inv'), name()).then(() => { form.inv = ''; }), 'main wide'),
         el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }), B('지금 작품으로 팀 만들기', () => app.createTeam(val('team'), name()), 'wide'),
         el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 서버가 아니라 팀원들의 브라우저에 저장되고, 브라우저끼리 직접 주고받아요.'),
       ];
     }
-    const CONN = { search: ['warn', '팀원을 찾는 중…'], guest: ['on', ''], host: ['on', '내 브라우저가 중계하는 중'], solo: ['warn', '인터넷 연결 안 됨 · 혼자 편집 중(나중에 합쳐져요)'], wait: ['warn', '편집 권한이 있는 팀원이 들어오면 시작돼요'], refused: ['bad', ''], off: ['', '']};
+    const CONN = { search: ['warn', '팀원을 찾는 중…'], guest: ['on', ''], host: ['on', '내 브라우저가 중계하는 중'], solo: ['warn', '다른 팀원과 이어지지 않음 · 혼자 편집 중(나중에 합쳐져요)'], wait: ['warn', '편집 권한이 있는 팀원이 들어오면 시작돼요'], refused: ['bad', ''], off: ['', '']};
+    const body = f => { try { return f(); } catch (e) { return el('p', { class: 'note' }, '이 화면을 그리지 못했어요: ' + e.message); } }; // 한 탭이 안 그려져도 다른 탭은 쓸 수 있게
     function render(force) {
       const on = app.phase === 'team', st = app.status(), c = CONN[st.state] || ['', ''];
       dot.className = 'dot ' + (on ? (st.paused ? 'bad' : c[0]) : app.phase === 'busy' ? 'warn' : '');
@@ -330,7 +332,7 @@
       fill(panel, 
         el('div', { class: 'head' }, el('div', { class: 'ttl' }, `${app.team.name} / ${app.guest.br || ''}`, close), el('div', { class: 'st' }, el('span', { class: dot.className }), line, st.waiting ? ` · 받은 변경 ${st.waiting}개 대기` : '', st.sending ? ' · 보내는 중' : ''),
           el('div', { class: 'tabs' }, Object.entries(tabs).map(([k, [t]]) => el('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(true); } }, k === 'pr' && open ? `${t} ${open}` : t)))),
-        el('div', { class: 'body' }, app.guest.client ? tabs[tab][1]() : el('p', { class: 'note' }, app.busyText || '작품을 받는 중…')));
+        el('div', { class: 'body' }, app.guest.client ? body(tabs[tab][1]) : el('p', { class: 'note' }, app.busyText || '작품을 받는 중…')));
       panel.querySelector('.body').scrollTop = top;
     }
     return { render, toast, ask, prompt, open: t => { panel.hidden = false; if (t) tab = t; render(true); }, isOwn: n => n === host || host.contains(n) || n?.id === 'entrylink-overlay', set: (k, v) => { form[k] = v; }, _root: sh, modalOpen: () => !!modal };

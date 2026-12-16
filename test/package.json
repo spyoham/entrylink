@@ -3,7 +3,7 @@
   "description": "엔트리링크 시험",
   "scripts": {
     "test": "node unit.cjs",
-    "e2e": "node e2e.mjs && node e2e_admin.mjs",
+    "e2e": "node e2e.mjs && node e2e_admin.mjs && node e2e_features.mjs",
     "load": "node load40.mjs 39"
   },
   "devDependencies": {

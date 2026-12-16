@@ -111,10 +111,50 @@
     return { value: '[' + [...order.filter(k => all.has(k)), ...[...all.keys()].filter(k => !seen.has(k))].map(k => all.get(k)).join(',') + ']', conflicts: r.conflicts };
   }
 
+  // ── 우연히 같은 번호 ── 엔트리의 블록 번호는 4글자(36⁴ = 168만 가지)라, 양쪽이 따로 새로 놓은 블록의 번호가 같을 수 있다. 같은 오브젝트에
+  // 새 블록을 300개씩 놓고 합치면 5%쯤 생긴다. 그대로 합치면 한 블록으로 보고 한쪽을 버리므로, 들어오는 쪽(m)에 새 번호를 붙여 둘 다 남긴다.
+  // 같은 블록이 이미 양쪽에 있는 것(따로 가져간 작업 등)을 두 벌로 만들면 안 되므로, 종류가 다르거나 이웃이 서로 남남일 때만 그렇게 본다
+  function look(threads) { // 블록 → 종류, 맞닿은 블록들(감싼 것, 앞뒤, 안에 든 것)
+    const type = new Map(), near = new Map();
+    const one = (b, up) => {
+      if (!isBlock(b)) return up;
+      const id = String(b.id);
+      type.set(id, b.type);
+      if (!near.has(id)) near.set(id, new Set());
+      if (up !== null) { near.get(id).add(up); near.get(up).add(id); }
+      for (const p of Array.isArray(b.params) ? b.params : []) one(p, id);
+      for (const s of Array.isArray(b.statements) ? b.statements : []) if (Array.isArray(s)) seq(s, id);
+      return id;
+    };
+    const seq = (l, up) => { for (const b of l) up = one(b, up); };
+    for (const t of threads) if (Array.isArray(t)) seq(t, null);
+    return { type, near };
+  }
+  const tail = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36).padStart(4, '0').slice(-4); };
+  function apart(T, MM, b, t, m) {
+    const both = [...t.own.keys()].filter(id => m.own.has(id) && !b.own.has(id));
+    if (!both.length) return MM;
+    const y = look(T), z = look(MM), re = new Map();
+    for (const id of both) {
+      const p = y.near.get(id), q = z.near.get(id), alone = (s, o) => [...s].some(x => !b.own.has(x) && !o.own.has(x));
+      if (y.type.get(id) === z.type.get(id) && ([...p].some(x => q.has(x)) || !alone(p, m) || !alone(q, t))) continue;
+      // 누가 합쳐도 같은 번호가 되게 내용으로 정한다
+      let to = id, n = 0;
+      do to = id + tail(id + '|' + n++ + '|' + M.stable(m.own.get(id)) + '|' + [...q].sort()); while ([b, t, m].some(s => s.own.has(to)));
+      re.set(id, to);
+    }
+    if (!re.size) return MM;
+    const fix = x => (Array.isArray(x) ? x.map(fix) : isBlock(x) ? { ...x, id: re.get(String(x.id)) ?? x.id, ...(Array.isArray(x.params) ? { params: x.params.map(fix) } : {}), ...(Array.isArray(x.statements) ? { statements: x.statements.map(fix) } : {}) } : x);
+    return MM.map(fix);
+  }
+
   // force(묶음 이름) → 't' | 'm' | undefined. 이름은 묶음 첫 블록의 id
   function mergeThreads(B, T, MM, force = () => undefined) {
-    const b = split(B), t = split(T), m = split(MM);
+    const b = split(B), t = split(T);
+    let m = split(MM);
     if (b.dup || t.dup || m.dup) return null; // 원래 id가 겹친 작품: 블록을 하나로 정할 수 없다
+    const other = apart(T, MM, b, t, m);
+    if (other !== MM) m = split(other);
     const own = new Map(), clash = new Set();
     for (const id of new Set([...t.own.keys(), ...m.own.keys()])) {
       const x = b.own.get(id), y = t.own.get(id), z = m.own.get(id);

@@ -12,6 +12,7 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.sli
 await new Promise(r => srv.once('listening', r));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'entrylink-'));
 const ctx = await chromium.launchPersistentContext(path.join(tmp, 'a'), { channel: 'chromium', headless: true, viewport: { width: 1400, height: 860 }, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
+await ctx.addInitScript(() => { try { localStorage.setItem('entrylink-test', '1'); } catch { /* 다른 창 */ } });
 const A = ctx.pages()[0];
 await A.goto('https://playentry.org/ws/new', { waitUntil: 'domcontentloaded' });
 await A.waitForFunction(() => window.__entrylink && __entrylink.adapter.ready(), null, { timeout: 90000 });
@@ -34,7 +35,7 @@ await Promise.all(pages.map((p, pi) => p.evaluate(async ({ link, from, n }) => {
   window.us = [];
   await Promise.all(Array.from({ length: n }, async (_, j) => {
     await new Promise(r => setTimeout(r, (from + j) * 120)); // 사람들이 5초 사이에 몰려 들어옴
-    const v = I.readInvite(link), key = await I.newKey(), me = { key, mid: key.mid, name: '손님' + (from + j), inv: v.inv }, cid = U.rid(6), u = { ed: new Ed(), t0: performance.now() };
+    const v = I.readInvite(link), key = await I.newKey(), me = { key, mid: key.mid, name: '손님' + (from + j), inv: v.inv, js: await I.joinSig(v.team, v.jwk, key.mid), by: v.by }, cid = U.rid(6), u = { ed: new Ed(), t0: performance.now() };
     const repo = u.repo = await new R.Repo(new R.MemStore(), {}).open();
     const g = u.g = new G.Guest({ repo, team: v.team, me, adapter: u.ed, cid, hooks: {} });
     const enter = async l => { await g.attach(l); g.sid = l.sid; await g.enter('main'); u.joined ??= performance.now() - u.t0; };
@@ -61,13 +62,13 @@ for (let i = 0; i < 5; i++) {
 console.log('편집 하나가 마지막 사람에게 닿기까지', lat.join(', '), 'ms · 보낸 양', Math.round((await sent() - s0) / 5 / 1024), 'KB/편집');
 await A.evaluate(() => { __stall.length = 0; });
 const had = await A.evaluate(() => (Object.values(__entrylink.adapter.exportUnits() || {}).join('').match(/"77"/g) || []).length);
-const EDITS = +(process.env.EDITS || 5);
+const EDITS = +(process.env.EDITS || 5), IDS = +(process.env.IDS || 4); // IDS=2: 블록 번호가 우연히 겹치는 일을 일부러 자주 만든다(엔트리는 4글자)
 const cdp = process.env.PROF ? await ctx.newCDPSession(A) : null;
 if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 2000 }); await cdp.send('Profiler.start'); }
 // 모두가 5초 동안 1초에 한 번쯤 편집 + 커서 움직임
 for (let i = 0; i < pages.length; i++) await pages[i].evaluate(i => { window.PI = i; }, i);
 const t1 = Date.now(), s1 = await sent();
-await all(`async () => { await Promise.all(us.map(async (u, j) => { const obj = u.g.repo.lives.get('main'), ks = Object.keys(u.ed.u).filter(x => x.startsWith('code:')).sort(), k = ks[(j + 4 * PI) % ks.length]; u.g.link.send({ t: 'where', where: { object: k.slice(5) } }); for (let n = 0; n < ${EDITS}; n++) { const a = JSON.parse(u.ed.u[k]); const b = JSON.parse(JSON.stringify(a.flat().find(b => b.type === 'move_direction'))), id = () => Math.random().toString(36).slice(2, 6); b.id = id(); b.params[0].id = id(); b.params[0].params = ['77']; b.x = 20 + (n * 137) % 600; b.y = 30 + j * 40; a.push([b]); u.ed.u[k] = ErcMerge.stable(a); u.g.client.reconcile(); for (let q = 0; q < 3; q++) { u.g.link.send({ t: 'cur', c: { x: n * 10 + q, y: j, sel: null } }); await new Promise(r => setTimeout(r, 330)); } } })); return []; }`);
+await all(`async () => { await Promise.all(us.map(async (u, j) => { const obj = u.g.repo.lives.get('main'), ks = Object.keys(u.ed.u).filter(x => x.startsWith('code:')).sort(), k = ks[(j + 4 * PI) % ks.length]; u.g.link.send({ t: 'where', where: { object: k.slice(5) } }); for (let n = 0; n < ${EDITS}; n++) { const a = JSON.parse(u.ed.u[k]); const b = JSON.parse(JSON.stringify(a.flat().find(b => b.type === 'move_direction'))), id = () => { let x; do x = Math.random().toString(36).slice(2, 2 + ${IDS}); while (u.ed.u[k].includes('"' + x + '"') || x === b.id); return x; }; b.id = id(); b.params[0].id = id(); b.params[0].params = ['77']; b.x = 20 + (n * 137) % 600; b.y = 30 + j * 40; a.push([b]); u.ed.u[k] = ErcMerge.stable(a); u.g.client.reconcile(); for (let q = 0; q < 3; q++) { u.g.link.send({ t: 'cur', c: { x: n * 10 + q, y: j, sel: null } }); await new Promise(r => setTimeout(r, 330)); } } })); return []; }`);
 const want = N * EDITS + had;
 const count = () => A.evaluate(() => { __entrylink.adapter.markAllDirty(); return (Object.values(__entrylink.adapter.exportUnits() || {}).join('').match(/"77"/g) || []).length; });
 let took = 0;

@@ -11,28 +11,40 @@
   const LOST = '\u0000denied';
 
   class Guest {
-    // hooks: onChange(what), onNote(kind, text), onDenied(keys, why), onConflict(keys), onKicked(), onCursor(sid, c), onLoad(fn), 그리고 Client의 onApplyError·onSuspicious
+    // hooks: onChange(what), onNote(kind, text), onDenied(keys, why), onConflict(keys), onKicked(), onCursor(sid, c), onRoster(roster), onAside(why), 그리고 Client의 onApplyError·onSuspicious
     constructor({ repo, team, me, adapter, hooks = {}, cid, log = () => {} }) {
       Object.assign(this, { repo, team, me, adapter, hooks, cid, log });
       this.people = new Map(); this.roster = new Map(); this.br = null; this.client = null; this.link = null; this.early = [];
-      this.fought = new Map(); this.again = 0; this.want = new Map();
+      this.fought = new Map(); this.again = 0; this.want = new Map(); this.none = new Map();
     }
     // link: { send(msg), ask(m, a) → Promise, local }
     async attach(link) {
-      this.link = link; this.people.clear(); this.waiting = null;
+      this.link = link; this.people.clear(); this.waiting = null; this.loading = false; this.none.clear();
       this.repo.fetcher = hs => link.ask('blobs', { hs });
       const lives = {};
       for (const br of new Set([...this.repo.wips.keys(), ...this.repo.lives.keys()])) lives[br] = this.repo.wip(br).vv;
-      const got = await link.ask('sync', { recs: [...this.repo.recs.values()], cids: [...this.repo.commits.keys()], lives });
+      const got = await link.ask('sync', { recs: [...this.repo.recs.values()], cids: this.repo.shared(), lives, hosted: this.repo.hosted });
       if (this.link !== link) return;
       if (!link.local) {
-        for (const r of got.recs) this.repo.putRec(r);
-        const lack = got.cids.filter(id => !this.repo.commits.has(id));
+        await I.takeRecs(this.team, this.repo, got.recs, 2 * I.DAY); // 중계가 보낸 기록도 서명과 권한을 직접 확인한다
+        if (this.link !== link) return;
+        const lack = got.cids.filter(id => typeof id === 'string' && !this.repo.commits.has(id));
         for (let i = 0; i < lack.length; i += 200) this.repo.addCommits(await link.ask('commits', { ids: lack.slice(i, i + 200) }));
         if (this.link !== link) return;
-        for (const [br, w] of Object.entries(got.lives)) this.takeWip(br, w);
+        for (const [br, w] of Object.entries(got.lives || {})) this.takeWip(br, w);
       }
       await this.refresh();
+      if (!link.local) this.strand(new Set(got.recs.map(r => r && r.k)));
+    }
+    // 혼자 있을 때 만든 브랜치인데 그사이 내 권한이 낮아져 팀이 받아 주지 않았다: 열 수 없는 채로 목록에 두지 않고 따로 남긴다
+    strand(theirs) {
+      if (I.canHost(this.role)) return;
+      for (const { name } of this.repo.branches()) {
+        if (theirs.has('b/' + name) || name === 'main') continue;
+        const w = this.repo.wip(name);
+        if (w && this.repo.own(w.vv, {}) && this.repo.keepAside(name, '팀에 올라가지 못한 브랜치') && this.hooks.onAside) this.hooks.onAside();
+        this.repo.dropRec('b/' + name);
+      }
     }
     // 중계가 끊겼을 때 내가 몇 번째로 이어받을지. 모두 같은 사람 목록을 보고 있어서 순서가 겹치지 않는다. 중계를 못 맡는 사람은 맨 뒤
     turn() {
@@ -45,15 +57,34 @@
     // 작업본: 내 것이 저쪽에 모두 들어 있을 때만 바꾼다. 내용 조각을 아직 다 못 받았으면 받을 때까지(fill) 옛것을 그대로 둔다 —
     // 목록만 새것으로 바꿔 두면, 그 순간 중계가 꺼졌을 때 작품을 열 수 없는 사람이 중계를 이어받는다
     takeWip(br, w) {
+      if (!I.BR.test(br) || !R.goodWip(w)) return;
       this.want.delete(br);
       if (br === this.br && this.client) return; // 지금 편집 중인 브랜치는 실시간으로 받고 있다
       const mine = this.repo.wip(br);
-      if (!w || (mine && !R.vvLe(mine.vv, w.vv)) || (w.head && !this.repo.commits.has(w.head))) return;
+      if (w.head && !this.repo.commits.has(w.head)) return;
+      if (mine && !R.vvLe(mine.vv, w.vv) && !this.setAside(br, w.vv)) return;
       const left = this.repo.lack(w);
       if (!left) return;
       if (left.length) this.want.set(br, w); else this.repo.setWip(br, w);
     }
-    async refresh() { this.roster = await I.roster(this.team, this.repo.recs); this.changed('recs'); }
+    // 혼자 편집해 둔 것을 팀이 받아 주지 않았으면(그사이 보기 권한이 됐거나 브랜치가 보호됨 등) 지우지 않고 따로 남긴다
+    setAside(br, vv) {
+      const mine = this.repo.wip(br);
+      if (!mine || !this.repo.own(mine.vv, vv)) return false;
+      if (this.repo.keepAside(br, '팀 작품에 합쳐지지 못함') && this.hooks.onAside) this.hooks.onAside();
+      return true;
+    }
+    // 아직 못 보냈거나 받았다는 답을 못 들은 내 편집을 따로 남긴다(창이 닫히거나 팀에서 나갈 때)
+    stash(why) {
+      const c = this.client;
+      if (!c || !c.ready || c.paused || this.loading || !this.br || this.role.level < 1) return null;
+      const u = this.adapter.exportUnits();
+      if (!u) return null;
+      const set = new Map();
+      for (const k of new Set([...c.dirtyKeys(u), ...(c.inflight ? c.inflight.keys : [])])) if (nn(u[k]) !== nn(c.server.get(k)) && R.goodKey(k)) set.set(k, nn(u[k]));
+      return this.repo.keepUnits(this.br, set, why);
+    }
+    async refresh() { this.roster = await I.roster(this.team, this.repo.recs); if (this.hooks.onRoster) this.hooks.onRoster(this.roster); this.changed('recs'); }
     changed(what) { if (this.hooks.onChange) this.hooks.onChange(what); }
     get role() { return this.roster.get(this.me.mid) || { role: 'none', level: -1, scope: null, name: this.me.name }; }
     ask(m, a) { return this.link ? this.link.ask(m, a) : Promise.reject(new Error('팀과 연결되어 있지 않아요.')); }
@@ -111,46 +142,54 @@
           this.link.send({ t: 'put', br: this.br, pid: msg.pid, ch });
           return;
         }
-        case 'recs': if (!this.link?.local) for (const r of msg.list) this.repo.putRec(r); this.refresh(); return;
+        case 'recs': this.rq = (this.rq || Promise.resolve()).then(async () => { if (!this.link?.local) await I.takeRecs(this.team, this.repo, msg.list, 2 * I.DAY); await this.refresh(); }).catch(e => this.log('기록 받기', e)); return;
         case 'commits': if (!this.link?.local) this.repo.addCommits(msg.list); this.changed('commits'); return;
-        case 'head': this.onHead(msg); return;
+        case 'head': // 작품을 넣는 중에 온 커밋은 다 넣은 뒤에 반영한다. 먼저 반영하면 뒤늦게 들어가는 옛 작품이 덮어쓴다
+          if (!this.link?.local) this.repo.addCommits(msg.list);
+          if (this.loading && msg.br === this.target) this.early.push(msg); else this.onHead(msg);
+          return;
         case 'wip': if (!this.link?.local) { this.repo.addCommits(msg.list); this.takeWip(msg.br, msg.w); } this.changed('commits'); return;
-        case 'pr': if (msg.gone) this.people.delete(msg.gone); else this.people.set(msg.one.sid, msg.one); this.changed('people'); return;
-        case 'cur': if (this.hooks.onCursor) this.hooks.onCursor(msg.sid, msg.c); return;
-        case 'note': if (this.hooks.onNote) this.hooks.onNote(msg.kind, msg.m); return;
+        case 'pr': if (msg.gone) this.people.delete(msg.gone); else { const p = U.cleanPerson(msg.one); if (p.sid) { if (!this.people.has(p.sid)) this.none.clear(); this.people.set(p.sid, p); } } this.changed('people'); return;
+        case 'cur': if (this.hooks.onCursor) this.hooks.onCursor(U.short(msg.sid, 40), U.cleanCur(msg.c)); return;
+        case 'note': if (this.hooks.onNote) this.hooks.onNote(msg.kind === 'warn' ? 'warn' : '', U.short(msg.m, 300)); return;
         case 'kicked': if (this.hooks.onKicked) this.hooks.onKicked(); return;
-        case 'err': if (this.waiting && this.waiting.br === msg.br) { const w = this.waiting; this.waiting = null; w.no(new Error(msg.m)); } else if (this.hooks.onNote) this.hooks.onNote('warn', msg.m); return;
+        case 'err': if (this.waiting && this.waiting.br === msg.br) { const w = this.waiting; this.waiting = null; w.no(new Error(U.short(msg.m, 300))); } else if (this.hooks.onNote) this.hooks.onNote('warn', U.short(msg.m, 300)); return;
       }
     }
 
     async onWelcome(msg) {
       if (msg.br !== this.target) return;
-      const fresh = this.fresh, w = this.waiting;
+      const fresh = this.fresh, w = this.waiting, link = this.link;
+      let load = false;
       this.loading = true;
-      this.early = this.early.filter(m => m.br === msg.br && m.seq > msg.seq);
+      this.early = this.early.filter(m => m.t === 'upd' && m.br === msg.br && m.seq > msg.seq);
       try {
         if (fresh && this.hooks.beforeLoad) await this.hooks.beforeLoad(msg);
-        if (this.target !== msg.br) return; // 그사이 다른 브랜치로 옮김
+        if (this.target !== msg.br || this.link !== link) return; // 그사이 다른 브랜치로 옮겼거나 중계가 바뀜
         const c = fresh ? this.makeClient() : this.client;
         if (!this.link?.local) {
+          if (!R.goodWip({ head: msg.head, vv: msg.vv, t: msg.at, ch: {} })) throw new Error('중계가 보낸 작품을 읽을 수 없어요.');
+          this.setAside(msg.br, msg.vv);
           const L = new R.Live(msg.br);
-          Object.assign(L, { units: new Map(Object.entries(msg.units)), bl: new Map(Object.entries(msg.bl)), head: msg.head, vv: { ...msg.vv }, t: msg.at });
+          for (const k of Object.keys(msg.units)) if (!R.goodKey(k)) delete msg.units[k];
+          Object.assign(L, { units: new Map(Object.entries(msg.units)), bl: new Map(Object.entries(msg.bl).filter(([k]) => R.goodKey(k))), head: msg.head, vv: { ...msg.vv }, t: msg.at });
           this.repo.lives.set(msg.br, L);
           try { this.repo.touchAll(L); } catch (e) { this.log('앞 커밋 없음', e); L.touched = new Set(L.units.keys()); }
           this.repo.saveSoon(msg.br);
         }
         this.sess = msg.sess; this.br = msg.br; this.client = c; this.again = 0;
-        c.onWelcome(msg, { fresh });
+        load = true; c.onWelcome(msg, { fresh }); load = false;
         this.people.clear();
         for (const p of msg.people) this.people.set(p.sid, p);
         this.loading = false;
-        for (const m of this.early.splice(0)) this.onUpd(m);
+        for (const m of this.early.splice(0)) if (m.t === 'head') this.onHead(m); else this.onUpd(m);
         if (w) { this.waiting = null; w.ok(); }
       } catch (e) {
         this.log('작품 넣기', e);
+        if (load) e.load = true; // 연결이 아니라 작품 내용 때문에 안 열림
         if (fresh) this.client = null;
         if (w) { this.waiting = null; w.no(e); } else if (this.hooks.onApplyError) this.hooks.onApplyError(e);
-      } finally { this.loading = false; }
+      } finally { if (this.link === link) this.loading = false; }
       this.changed('people'); this.changed('commits');
     }
 
@@ -159,12 +198,12 @@
       if (c.resyncing) return;
       if (msg.seq !== c.seq + 1) { c.onUpd({ ...msg, v: {} }); return; } // 빠진 것이 있다: 처음부터 다시 받는다
       let v;
-      try { v = Object.fromEntries(Object.entries(msg.v).map(([k, d]) => [k, U.patch(nn(c.server.get(k)), d)])); } catch (e) { this.log('패치', e); c.resyncing = true; this.fresh = false; this.hello(); return; }
+      try { v = Object.fromEntries(Object.entries(msg.v).filter(([k]) => R.goodKey(k)).map(([k, d]) => [k, U.patch(nn(c.server.get(k)), d)])); } catch (e) { this.log('패치', e); c.resyncing = true; this.fresh = false; this.hello(); return; }
       if (!this.link?.local) {
         const L = this.repo.lives.get(this.br);
         for (const [k, x] of Object.entries(v)) if (nn(L.units.get(k)) !== nn(x)) L.set(k, x);
-        for (const [k, d] of Object.entries(msg.bl)) { try { const b = { ...L.bl.get(k), ...d.s }; for (const id of d.i) b[id] = d.w; for (const id of d.d) delete b[id]; L.setBlame(k, b); } catch (e) { this.log('blame', e); } }
-        L.vv[this.sess] = msg.n; L.t = msg.at;
+        for (const [k, d] of Object.entries(msg.bl || {})) { if (!R.goodKey(k)) continue; try { const b = { ...L.bl.get(k), ...d.s }; for (const id of d.i) b[id] = d.w; for (const id of d.d) delete b[id]; L.setBlame(k, b); } catch (e) { this.log('blame', e); } }
+        if (R.goodVv({ [this.sess]: msg.n }) && Number.isSafeInteger(msg.at)) { L.vv[this.sess] = msg.n; L.t = msg.at; }
         this.repo.saveSoon(this.br);
       }
       this.again = 0;
@@ -201,8 +240,7 @@
     onHead(msg) {
       if (!this.link?.local) {
         const L = this.repo.lives.get(msg.br);
-        this.repo.addCommits(msg.list);
-        if (L) {
+        if (L && R.goodWip({ head: msg.head, vv: msg.vv, t: msg.at, ch: {} }) && (!msg.head || this.repo.commits.has(msg.head))) {
           // 커밋된 내용은 지금 내 작업본과 같으므로, 조각을 내 저장소에 넣은 다음 머리를 옮긴다
           try { this.repo.wip(msg.br); L.head = msg.head; L.vv = { ...msg.vv }; L.t = msg.at; this.repo.touchAll(L); this.repo.saveWip(msg.br); } catch (e) { this.log('커밋 받기', e); }
         }
@@ -213,13 +251,15 @@
     async fill() {
       if (!this.link || this.filling) return false;
       let hs = [];
-      for (const [br, w] of [...this.want]) { hs = (this.repo.lack(w) || []).slice(0, 150); if (hs.length) break; this.takeWip(br, w); }
-      if (!hs.length) hs = this.repo.missing(150);
+      const now = Date.now(), skip = h => (this.none.get(h) || 0) > now; // 아무도 안 가진 조각을 2.5초마다 모두에게 묻지 않는다
+      for (const [br, w] of [...this.want]) { const left = this.repo.lack(w) || []; hs = left.filter(h => !skip(h)).slice(0, 150); if (hs.length) break; if (!left.length) this.takeWip(br, w); }
+      if (!hs.length) hs = this.repo.missing(150, skip);
       if (!hs.length) return false;
       this.filling = true;
       try {
         const got = Object.entries(await this.link.ask('blobs', { hs }) || {});
         for (const [h, v] of got) if (U.sha(v) === h) this.repo.addBlob(h, v);
+        if (!got.length) for (const h of hs) this.none.set(h, now + 120000 * (1 + Math.random()));
         return got.length > 0;
       } catch (e) { this.log('기록 채우기', e); return false; } finally { this.filling = false; }
     }
