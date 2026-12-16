@@ -1,0 +1,124 @@
+// 만들기 화면 위에 겹쳐 그리는 것: 다른 팀원의 마우스 커서, 고른 블록 테두리, 오브젝트 목록의 사람·잠금 표시, 안내 띠.
+// 커서 자리는 "블록 화면 좌표 - 내 스크롤 몫"으로 주고받아서, 사람마다 스크롤·확대가 달라도 같은 블록 위를 가리킨다.
+(function (root) {
+  'use strict';
+  const E = () => root.Entry;
+  const CSS = `
+  :host { all: initial; }
+  .box { position: fixed; overflow: hidden; pointer-events: none; z-index: 900; }
+  .cur { position: absolute; left: 0; top: 0; transition: transform .12s linear; will-change: transform; }
+  .cur svg { display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+  .tag { position: absolute; left: 13px; top: 15px; font: 700 11px/1.5 "NanumGothic","Malgun Gothic",sans-serif; color: #fff; padding: 0 6px; border-radius: 4px; white-space: nowrap; }
+  .sel { position: absolute; border: 2px solid; border-radius: 5px; }
+  .sel .tag { left: -2px; top: -19px; }
+  .lock { position: absolute; border: 2px dashed #8a4b00; border-radius: 5px; background: rgba(245,165,36,.10); }
+  .lock .tag { left: auto; right: -2px; top: -19px; background: #8a4b00; }
+  .bar { position: fixed; transform: translateX(-50%); z-index: 901; pointer-events: none; background: #fff7e6; color: #6b4300; border: 1px solid #f5c26b; padding: 5px 12px; border-radius: 8px; font: 12px/1.5 "NanumGothic","Malgun Gothic",sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.12); max-width: 460px; }
+  [hidden] { display: none; }`;
+
+  // get: { guest(): Guest|null, adapter, where(): 지금 보는 곳, person(mid): {name,color}, locks(): [{target, by}], myMid }
+  function create(get) {
+    const host = document.createElement('div');
+    host.id = 'entrylink-overlay';
+    const sh = host.attachShadow({ mode: 'open' });
+    sh.innerHTML = `<style>${CSS}</style><div class="box"></div><div class="bar" hidden></div>`;
+    document.documentElement.appendChild(host);
+    const box = sh.querySelector('.box'), bar = sh.querySelector('.bar');
+    const curs = new Map(); // sid → { c, at, el, sel }
+    let mouse = null, lastSent = '', lastAt = 0;
+
+    const board = () => { try { const e = E(); if ((e.playground.getViewMode ? e.playground.getViewMode() : e.playground.viewMode_) !== 'code' || e.isTextMode) return null; const ws = e.getMainWS(); return ws && ws.board && ws.board.code ? ws.board : null; } catch { return null; } };
+    const offset = b => { const o = b.code.object; return (o && get.adapter._offsets.get('obj:' + o.id)) || [0, 0]; };
+    const ctm = b => { try { const g = b.svgBlockGroup; return (g && g.getScreenCTM && g.getScreenCTM()) || null; } catch { return null; } };
+    const onObject = b => b.code.object && !(E().Func && E().Func.isEdit);
+
+    window.addEventListener('pointermove', ev => { mouse = { x: ev.clientX, y: ev.clientY }; }, { capture: true, passive: true });
+    document.addEventListener('pointerleave', () => { mouse = null; });
+
+    // 같은 오브젝트를 보는 사람이 있을 때만, 움직였을 때만 보낸다. 보는 사람이 많으면 덜 자주 보낸다
+    function sendCursor() {
+      const g = get.guest();
+      if (!g || !g.link || !g.client || document.hidden) return;
+      const near = g.near(get.where()).length;
+      if (!near) { lastSent = ''; return; }
+      const now = Date.now();
+      if (now - lastAt < (near > 12 ? 400 : near > 5 ? 220 : 120)) return;
+      const b = board();
+      let c = null;
+      if (b && onObject(b)) {
+        const m = ctm(b), r = b.svg.getBoundingClientRect(), off = offset(b);
+        const inside = mouse && m && mouse.x >= r.left && mouse.x <= r.right && mouse.y >= r.top && mouse.y <= r.bottom;
+        const sel = b.selectedBlockView && b.selectedBlockView.block ? String(b.selectedBlockView.block.id) : null;
+        c = { x: inside ? Math.round((mouse.x - m.e) / m.a - off[0]) : null, y: inside ? Math.round((mouse.y - m.f) / m.d - off[1]) : null, sel };
+      }
+      const s = JSON.stringify(c);
+      if (s === lastSent) return;
+      lastSent = s; lastAt = now;
+      g.link.send({ t: 'cur', c });
+    }
+    function onCursor(sid, c) { let x = curs.get(sid); if (!x) curs.set(sid, x = {}); x.c = c; x.at = Date.now(); }
+
+    const arrow = col => `<svg width="18" height="20" viewBox="0 0 18 20"><path d="M2 1l13.5 9.2-6.3 1.2L5.8 17z" fill="${col}" stroke="#fff" stroke-width="1.4"/></svg>`;
+    const el = (cls, html = '') => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; box.appendChild(d); return d; };
+    const tag = (name, col) => { const t = document.createElement('span'); t.className = 'tag'; t.textContent = name; if (col) t.style.background = col; return t; };
+    const rectOf = (b, id) => { try { const v = b.code.findById(id); const p = v && v.view && (v.view._path || v.view.svgGroup); const r = p && p.getBoundingClientRect(); return r && r.width ? r : null; } catch { return null; } };
+    const place = (d, r, o, pad = 3) => { d.hidden = !r; if (r) { d.style.left = r.left - o.left - pad + 'px'; d.style.top = r.top - o.top - pad + 'px'; d.style.width = r.width + pad * 2 - 4 + 'px'; d.style.height = r.height + pad * 2 - 4 + 'px'; } };
+    const lockEls = new Map();
+
+    function draw() {
+      const g = get.guest(), b = g && g.client ? board() : null;
+      const live = new Set();
+      if (b && onObject(b)) {
+        const r = b.svg.getBoundingClientRect(), m = ctm(b), off = offset(b);
+        Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+        for (const p of g.near(get.where())) {
+          const x = curs.get(p.sid);
+          if (!x || !x.c) continue;
+          live.add(p.sid);
+          const who = get.person(p.mid);
+          if (!x.el || x.name !== who.name) { if (x.el) x.el.remove(); if (x.sel) x.sel.remove(); x.name = who.name; x.el = el('cur', arrow(who.color)); x.el.append(tag(who.name, who.color)); x.sel = el('sel'); x.sel.style.borderColor = who.color; x.sel.append(tag(who.name, who.color)); }
+          const show = x.c.x !== null && m && Date.now() - x.at < 120000;
+          x.el.hidden = !show;
+          if (show) x.el.style.transform = `translate(${(x.c.x + off[0]) * m.a + m.e - r.left}px, ${(x.c.y + off[1]) * m.d + m.f - r.top}px)`;
+          place(x.sel, x.c.sel ? rectOf(b, x.c.sel) : null, r);
+        }
+        const pre = 'blk:code:' + b.code.object.id + '#', now = new Set();
+        for (const l of get.locks()) {
+          if (!l.target.startsWith(pre)) continue;
+          now.add(l.target);
+          let d = lockEls.get(l.target);
+          if (!d) { d = el('lock'); d.append(tag('잠김 · ' + get.person(l.by).name)); lockEls.set(l.target, d); }
+          place(d, rectOf(b, l.target.slice(pre.length)), r, 4);
+        }
+        for (const [k, d] of lockEls) if (!now.has(k)) { d.remove(); lockEls.delete(k); }
+      } else { for (const d of lockEls.values()) d.remove(); lockEls.clear(); }
+      for (const [sid, x] of curs) if (!live.has(sid)) { if (x.el) { x.el.remove(); x.sel.remove(); x.el = null; } if (!g || !g.people.has(sid)) curs.delete(sid); }
+    }
+
+    // 오브젝트 목록 줄에 보고 있는 사람 점과 잠금 표시
+    function badges() {
+      const g = get.guest(), by = new Map();
+      if (g && g.client) {
+        for (const p of g.people.values()) if (p.sid !== g.sid && p.br === g.br && p.where && p.where.object) { const a = by.get(p.where.object) || by.set(p.where.object, { who: [] }).get(p.where.object); a.who.push(get.person(p.mid)); }
+        for (const l of get.locks()) if (l.target.startsWith('obj:')) { const id = l.target.slice(4), a = by.get(id) || by.set(id, { who: [] }).get(id); a.lock = get.person(l.by).name; }
+      }
+      for (const li of document.querySelectorAll('li.entryContainerListElementWorkspace')) {
+        const a = by.get(li.id), sig = a ? JSON.stringify(a) : '';
+        let d = li.querySelector(':scope > .entrylink-badge');
+        if (!a) { if (d) d.remove(); continue; }
+        if (d && d.dataset.sig === sig) continue;
+        if (!d) { d = document.createElement('span'); d.className = 'entrylink-badge'; d.style.cssText = 'position:absolute;right:5px;bottom:3px;display:flex;gap:2px;align-items:center;pointer-events:none;z-index:2;font:700 10px/14px sans-serif'; if (getComputedStyle(li).position === 'static') li.style.position = 'relative'; li.appendChild(d); }
+        d.dataset.sig = sig; d.textContent = '';
+        if (a.lock) { const s = document.createElement('span'); s.textContent = '잠김'; s.style.cssText = 'background:#8a4b00;color:#fff;border-radius:3px;padding:0 4px'; d.append(s); }
+        for (const w of a.who.slice(0, 5)) { const s = document.createElement('span'); s.textContent = [...w.name][0] || '?'; s.style.cssText = `background:${w.color};color:#fff;border-radius:7px;min-width:14px;text-align:center;padding:0 3px`; d.append(s); }
+        if (a.who.length > 5) d.append('+' + (a.who.length - 5));
+      }
+    }
+    function banner(t) { const b = board(); bar.hidden = !t || !b; if (!bar.hidden) { bar.textContent = t; const r = b.svg.getBoundingClientRect(); bar.style.left = r.left + r.width / 2 + 'px'; bar.style.top = r.top + 8 + 'px'; } }
+
+    setInterval(() => { try { sendCursor(); draw(); } catch { /* 엔트리 화면이 바뀌는 중 */ } }, 60);
+    setInterval(() => { try { badges(); } catch { /* 목록이 다시 그려지는 중 */ } }, 600);
+    return { onCursor, banner, clear: () => curs.forEach(x => { if (x.el) { x.el.remove(); x.sel.remove(); x.el = null; } }), count: () => [...curs.values()].filter(x => x.el && !x.el.hidden).length, _root: sh };
+  }
+  root.EtOverlay = { create };
+})(typeof self !== 'undefined' ? self : this);

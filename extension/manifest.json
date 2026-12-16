@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "엔트리링크",
+  "version": "1.0",
+  "description": "엔트리 작품을 여러 명이 동시에 편집하고, 커밋·브랜치·병합·PR로 관리합니다. 서버 없이 팀원 브라우저끼리 직접(P2P) 주고받습니다.",
+  "minimum_chrome_version": "111",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "content_scripts": [
+    { "matches": ["https://playentry.org/ws/*"], "run_at": "document_start", "world": "MAIN", "js": ["src/early.js"] },
+    {
+      "matches": ["https://playentry.org/ws/*"],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "js": [
+        "lib/peerjs.min.js", "lib/merge.js", "lib/sync.js", "lib/entry-adapter.js", "lib/conn.js",
+        "src/util.js", "src/ident.js", "src/merge3.js", "src/repo.js", "src/host.js", "src/guest.js", "src/net.js",
+        "src/blocktext.js", "src/overlay.js", "src/ui.js", "src/main.js"
+      ]
+    }
+  ]
+}
