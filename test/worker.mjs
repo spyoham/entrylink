@@ -67,9 +67,9 @@ await test('내보내기·초대장 횟수·팀 지우기가 진짜 서버에서
   await A.ask('setRole', { mid: x.mid, role: 'none' }); await until(() => x.code, '끊김'); ok(x.code === 4003, '내보냄', x.code);
   await A.ask('delTeam', { name: '시험팀' }); await until(() => A.code === 4004 && B.code === 4004, '끊김'); const z = new Raw(sv, A.id); await until(() => z.code, '없음'); ok(z.code === 4004, '없어진 팀', z.code); const p = await sv.probe(A.id); ok(p.b === 0 && p.r === 0, '비워짐', p);
 });
-await test('지어낸 팀 번호로 쏟아부어도 팀 서버가 생기지 않고, 본인 확인 없이 붙잡고 있어도 서버가 잠듦', async () => {
+await test('지어낸 팀 번호를 400개 쏟아부어도 팀 서버까지 가는 것은 몇 개뿐이고, 본인 확인 없이 붙잡고 있어도 서버가 잠듦', async () => {
   const k = await I.newKey(), id = await sv.make(k.pub, 'x', 'q'), p0 = await sv.probe(id), codes = {}; for (let i = 0; i < 400; i += 50) await Promise.all(Array.from({ length: 50 }, async () => { const x = new Raw(sv, U.rid(16)); await until(() => x.code, '끊김', 8000); codes[x.code] = (codes[x.code] || 0) + 1; }));
-  const p1 = await sv.probe(id); ok(p1.made === p0.made && codes[4004] >= 8 && codes[4004] <= 30, '새로 생긴 서버', [p1.made - p0.made, codes]); await sleep(61000);
+  const p1 = await sv.probe(id); ok(p1.made - p0.made <= 15 && codes[4004] >= 8 && codes[4004] <= 30, '새로 생긴 서버', [p1.made - p0.made, codes]); await sleep(61000);
   const xs = Array.from({ length: 20 }, () => new Raw(sv, id)); await Promise.all(xs.map(x => x.wait('hi'))); const p2 = await sv.probe(id); ok(p2.socks === 20 && !p2.stuck, '붙잡은 연결', p2); await sleep(12500); const p3 = await sv.probe(id); ok(p3.made > p2.made && p3.socks === 20, '12초 안에 잠듦(전에는 15초 동안 못 잠)', [p2, p3]);
   const a = new Raw(sv, id); ok(await a.auth(k), '팀장은 들어옴'); await a.ask('delTeam', { name: 'q' }); for (const x of xs) x.close(); await sleep(400);
 });

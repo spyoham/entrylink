@@ -9,7 +9,7 @@ async function call(o) {
   let r, j = null;
   try { r = await fetch(base + '/admin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ...o }), redirect: 'error' }); } catch { stop('서버에 닿지 못했어요. 인터넷을 확인해 주세요. 하루 무료 한도가 찼다면 오전 9시에 다시 열려요.'); }
   try { j = await r.json(); } catch { /* Cloudflare의 오류 화면 */ }
-  if (!r.ok || !j) stop(r.status === 404 && o.do === 'list' ? '서버가 옛 판이에요. npm run setup 을 다시 해 주세요.' : (j && clean(j.e)) || `서버가 답하지 못했어요(${r.status}). 하루 무료 한도가 찼을 수 있어요.`);
+  if (!r.ok || !j) stop(r.status === 404 && o.do === 'list' ? '서버가 옛 판이에요. npm run setup 을 해 주세요(방금 했다면 2~3분 뒤에 다시).' : (j && clean(j.e)) || `서버가 답하지 못했어요(${r.status}). 방금 서버를 올렸다면 2~3분 뒤에 다시 해 주세요. 계속 그러면 하루 무료 한도가 찼을 수 있어요(오전 9시에 다시 열려요).`);
   return j;
 }
 const clean = s => String(s ?? '').replace(/\p{C}/gu, '').slice(0, 60); // 팀 이름은 남이 적은 글이다. 명령창을 속이는 글자를 뺀다

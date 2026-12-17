@@ -42,10 +42,13 @@ export default {
       if (!ok) return json({ e: '여기서는 부를 수 없어요.' }, 403); // 다른 사이트가 방문자의 브라우저로 붙는 것을 막는다
       if ((req.headers.get('upgrade') || '').toLowerCase() !== 'websocket') return json({ e: '웹소켓만 됩니다.' }, 426);
       if (!gate.hit('i' + ip, GATE.ip)) return busy();
-      const is = await gate.known(id, x => index(env).has(x), { teams: teamsOf(env), ip });
-      if (is === false) return nobody();
-      if (is === null || !gate.hit('t' + id, GATE.team)) return busy();
-      return team(env, id).fetch(req);
+      const may = gate.may(id, { teams: teamsOf(env), ip });
+      if (may === false) return nobody();
+      if (may === null || !gate.hit('t' + id, GATE.team)) return busy();
+      const r = await team(env, id).fetch(req);
+      if (r.status !== 101 && r.status !== 404) return r;
+      gate.learn(id, r.status === 101);
+      return r.status === 101 ? r : nobody();
     }
     return json({ e: '없는 주소예요.' }, 404, cors);
   },
@@ -158,6 +161,7 @@ export class Team extends DurableObject {
   async fetch(req) {
     const url = new URL(req.url), room = this.room;
     room.team = url.pathname.slice(3);
+    if (!room.here()) return json({ e: '없는 팀이에요.' }, 404); // Worker가 기억해 두고 이 번호를 다시 보내지 않는다
     if (!room.admit(req.headers.get('cf-connecting-ip') || '-')) return json({ e: '잠시 뒤 다시 해 주세요.' }, 429);
     const [client, ws] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ws);

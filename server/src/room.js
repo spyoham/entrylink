@@ -189,6 +189,7 @@ export class Room {
 
   // ── 들어오기 ──
   // 같은 주소에서 1분에 몇 번까지. 학교처럼 한 주소를 여럿이 쓰는 곳이 있어 넉넉하다. 주소는 기억에 1분만 두고 어디에도 적지 않는다
+  here() { try { return this.store.exists(); } catch { return true; } } // 읽지 못하면 open이 까닭을 알려 준다
   admit(from) {
     const t = this.now(), ip = near(from);
     if (Math.abs(t - this.ipT) > 60000) { this.ips.clear(); this.ipT = t; }

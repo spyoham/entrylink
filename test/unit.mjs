@@ -555,11 +555,13 @@ await test('말을 쏟아붓는 팀원은 그 사람만 그날 쉬고, 팀은 �
   add(b, 'o0', 'Q'); await settled([a, b]); ok(a.ready && b.ready, '팀은 그대로'); sv.skew = 864e5; const z = raw(sv, a.id); ok(await z.auth(key), '다음 날');
 });
 await test('문지기: 주소마다 1분에 정한 만큼, IPv6은 /64로 세고, 지어낸 팀 번호는 명부를 몇 번만 부르고, 있는 팀은 공격 중에도 들어옴', async () => {
-  let now = 1e6, asks = 0; const g = new Gate({ now: () => now, max: { most: 100 } }), has = async id => { asks++; return id.startsWith('ok'); };
+  let now = 1e6; const g = new Gate({ now: () => now, max: { most: 100 } });
   let n = 0; for (let i = 0; i < 50; i++) if (g.hit('a', 10)) n++; ok(n === 10 && g.hit('b', 10), '주소마다'); now += 61000; ok(g.hit('a', 10), '1분 뒤'); for (let i = 0; i < 1000; i++) ok(g.hit('z' + i, 1), '처음 보는 주소는 막지 않음'); ok(g.n.size <= 100, '기억'); now += 61000;
   ok(near('2001:DB8:0:1::5') === near('2001:db8:0:1:ffff:1:2:3') && near('2001:db8:0:1::5') !== near('2001:db8:0:2::5') && near('::1') === '0:0:0:0' && near('fe80::') === 'fe80:0:0:0' && near('1.2.3.4') === '1.2.3.4', 'IPv6', near('2001:DB8:0:1::5'));
-  ok(await g.known('ok1', has) === true && await g.known('no', has) === false, '있음·없음'); asks = 0; let later = 0; for (let i = 0; i < 5000; i++) if (await g.known('x' + i, has, { ip: 'bad' }) === null) later++; ok(asks <= 15 && await g.known('ok3', has, { ip: 'good' }) === true, '한 주소가 쏟아부어도 다른 주소의 처음 온 사람은 됨', asks); for (let i = 0; i < 5000; i++) if (await g.known('y' + i, has, { ip: 'p' + i }) === null) later++; ok(asks <= 60 && later > 9900, '물은 수', asks); ok(await g.known('ok1', has) === true, '아는 팀은 그대로'); ok(await g.known('ok2', has, { ip: 'new' }) === null, '처음 보는 것은 잠시 뒤'); now += 61000; ok(await g.known('ok2', has) === true, '1분 뒤');
-  ok(await g.known('err', async () => { throw new Error(); }) === true && !g.yes.has('err'), '명부가 답을 못 하면 들여보냄');
+  const go = (id, ip) => { const m = g.may(id, { ip }); if (m) { sent++; g.learn(id, id.startsWith('ok')); } return m; }; let sent = 0;
+  ok(go('ok1') === true && go('no') === true && go('no') === false && go('ok1') === true, '없는 번호는 한 번만 보냄'); sent = 0; for (let i = 0; i < 5000; i++) go('x' + i, 'bad'); ok(sent <= 15 && go('ok3', 'good') === true, '한 주소가 쏟아부어도 다른 주소의 처음 온 사람은 됨', sent);
+  for (let i = 0; i < 5000; i++) go('y' + i, 'p' + i); ok(sent <= 60, '여러 주소가 쏟아부어도', sent); ok(go('ok1', 'new') === true, '아는 팀은 그대로'); g.learn('ok1', false); ok(!g.yes.has('ok1'), '지운 팀은 잊음'); ok(go('ok2', 'new') === null, '처음 보는 것은 잠시 뒤'); now += 61000; ok(go('ok2', 'new') === true && go('no') === true, '1분 뒤'); ok(g.no.size <= 60 && g.asked.size <= 60, '기억');
+  let all = 0; for (let i = 0; i < 100; i++) if (g.may('okclass', { ip: 'school' })) all++; ok(all === 100 && g.may('okother', { ip: 'school' }), '한 반이 같은 때 들어와도 모두 보냄', all);
 });
 await test('몰아치면 그 사람만 끊기고, 커서는 조용히 줄고, 너무 큰 말과 많은 창은 안 받음', async () => {
   const [sv, a, b] = await team('나'), mk = async (o = {}) => { const x = raw(sv, a.id); await x.auth(await I.newKey(), { token: (await a.invite(o)).token }); return x; };
