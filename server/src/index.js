@@ -67,9 +67,18 @@ async function create(req, env, cors) {
 
 // 만든 팀의 번호만 적어 두는 명부(팀 수 제한)
 export class Index extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, t INTEGER) WITHOUT ROWID'); }
-  add(id, max) { const sql = this.ctx.storage.sql; if (sql.exec('SELECT COUNT(*) AS n FROM teams').one().n >= max) return false; sql.exec('INSERT INTO teams VALUES (?, ?)', id, Date.now()); return true; }
-  remove(id) { this.ctx.storage.sql.exec('DELETE FROM teams WHERE id = ?', id); }
+  constructor(ctx, env) { super(ctx, env); ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, t INTEGER) WITHOUT ROWID'); ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS used (id TEXT PRIMARY KEY) WITHOUT ROWID'); }
+  get old() { return 864e5; }
+  // 만들기만 하고 하루가 지나도록 첫 작품을 안 올린 팀을 치운다(올리다 창을 닫은 것 따위). 그러지 않으면 자리만 차지한다. 작품이 있는 팀은 절대 건드리지 않는다
+  async tidy() {
+    const sql = this.ctx.storage.sql, { TEAM } = this.env;
+    for (const { id } of sql.exec('SELECT id FROM teams WHERE t <= ? AND id NOT IN (SELECT id FROM used) LIMIT 20', Date.now() - this.old).toArray()) {
+      const r = await TEAM.get(TEAM.idFromName(id)).unused().catch(() => 'later');
+      if (r === 'empty') this.remove(id); else if (r === 'used') sql.exec('INSERT OR IGNORE INTO used VALUES (?)', id);
+    }
+  }
+  async add(id, max) { await this.tidy(); const sql = this.ctx.storage.sql; if (sql.exec('SELECT COUNT(*) AS n FROM teams').one().n >= max) return false; sql.exec('INSERT INTO teams VALUES (?, ?)', id, Date.now()); return true; }
+  remove(id) { for (const t of ['teams', 'used']) this.ctx.storage.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id); }
 }
 
 export class Team extends DurableObject {
@@ -100,6 +109,8 @@ export class Team extends DurableObject {
     return this.one;
   }
   create({ id, ...o }) { this.room.team = id; this.room.create(o); }
+  // 첫 작품이 없는 빈 팀이면 지운다(명부가 부른다)
+  async unused() { const { room } = this, r = await room.unused(); if (r === 'empty') { room.end(4004); await this.ctx.storage.deleteAll(); } return r; }
   async fetch(req) {
     const url = new URL(req.url), room = this.room;
     room.team = url.pathname.slice(3);

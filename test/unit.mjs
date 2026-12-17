@@ -1,6 +1,6 @@
 // 엔트리·Cloudflare 없는 시험: node unit.mjs [이름의 일부]   (V=1 이면 기록을 함께 보여 줌)
 import crypto from 'node:crypto';
-import { M, U, I, M3, R, Server, User, Raw, project, num, blk, thread, sleep, until, settled, ok, rejects, test, done, S, stats, dump, server_erased } from './lib.mjs';
+import { Net, M, U, I, M3, R, Server, User, Raw, project, num, blk, thread, sleep, until, settled, ok, rejects, test, done, S, stats, dump, server_erased } from './lib.mjs';
 const val = (u, o, i) => JSON.parse(u.ed.u['code:' + o])[0][i];
 const team = async (...names) => { const sv = new Server(), a = await User.boss(sv, project()); await until(() => a.ready, '팀장'); const rest = []; for (const n of names) rest.push(await a.friend(...[].concat(n))); await settled([a, ...rest]); return [sv, a, ...rest]; };
 
@@ -682,6 +682,15 @@ await test('큰 글을 여럿이 한꺼번에 올려도 쌓이지 않고 모두 
   let inn = 0, q = 0; const tick = setInterval(() => { inn = Math.max(inn, room.inn); q = Math.max(q, room.repo.unwritten()); }, 1);
   for (const [i, u] of us.entries()) { u.ed.u['var:L' + i] = S({ id: 'L' + i, name: 'L' + i, variableType: 'list', array: [{ data: String(i).repeat(4.4e6) }] }); u.ed.edit('varOrder', o => [...o, 'L' + i]); } add(a, 'o0', 'MEAN');
   await settled([a, ...us], 60000); clearInterval(tick); ok(us.every((_, i) => a.ed.u['var:L' + i]?.length > 4.4e6), '모두 들어감'); ok(inn <= 24e6 && q < 14e6, '쌓인 글', [inn, q]);
+});
+await test('느린 인터넷으로 큰 것을 올리는 중에는 끊긴 것으로 보지 않고, 정말 끊겼으면 알아챔', async () => {
+  const sv = new Server(), a = await User.boss(sv, project()); await until(() => a.ready, '팀장');
+  for (const how of ['poke', 'ping']) {
+    // 보내는 글이 조금씩 줄기만 하고 답은 하나도 안 오는 연결
+    let left = 100, ws = { send() {}, close() { this.shut = true; } }; Object.defineProperty(ws, 'bufferedAmount', { get: () => left }); const n = new Net({ team: a.team, me: a.me, cid: 'x', hooks: { onDown() {}, onState() {} }, WS: class {}, time: { poke: 40, ping: 40, retry: 1e6 } });
+    Object.assign(n, { on: true, ready: true, ws, pinged: 0 }); if (how === 'poke') n.poke(); else n.pingT = setInterval(() => n.ping(), 40);
+    for (let i = 0; i < 30; i++) { await sleep(10); left--; } ok(!ws.shut && n.ws === ws, how + ': 보내는 중에는 안 끊음', left); await until(() => ws.shut && n.ws !== ws, how + ': 멈추면 끊음', 1000); n.stop();
+  }
 });
 await test('모두가 한꺼번에 큰 것을 고쳐도 잘못 없는 사람은 안 끊기고, 떠 있는 글이 한도 안이고, 끝에는 모두 같아짐', async () => {
   const sv = new Server(), u = project(); for (let i = 0; i < 24; i++) u['var:g' + i] = S({ id: 'g' + i, name: 'g' + i, variableType: 'list', array: [] }); u.varOrder = S(['v1', ...Array.from({ length: 24 }, (_, i) => 'g' + i)]);

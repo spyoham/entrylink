@@ -6,6 +6,7 @@
     "worker": "node --no-warnings worker.mjs",
     "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs",
     "big": "node --no-warnings e2e_big.mjs",
+    "live": "node --no-warnings live.mjs",
     "mem": "node --no-warnings mem.mjs"
   },
   "devDependencies": {

@@ -72,7 +72,9 @@
         this.ws.send(JSON.stringify({ t: 'ask', q, m, a }));
       });
     }
-    ping() { if (!this.ready) return; if (this.pinged && (this.heard || 0) < this.pinged) { this.fell(this.ws, 0); return; } if (this.pinged) this.n = 0; this.pinged = Date.now(); this.ws.send('ping'); }
+    // 큰 것을 올리는 중이면 "살아 있나"가 그 뒤에 줄을 서서 답이 늦다. 물은 뒤로 보낼 글이 줄었으면 살아 있는 것이다
+    moving(left) { return (this.ws.bufferedAmount || 0) < left; }
+    ping() { if (!this.ready) return; if (this.pinged && (this.heard || 0) < this.pinged && !this.moving(this.left)) { this.fell(this.ws, 0); return; } if (this.pinged) this.n = 0; this.pinged = Date.now(); this.ws.send('ping'); this.left = this.ws.bufferedAmount || 0; }
     // 살아 있는지 바로 확인한다(인터넷이 돌아왔을 때, 오래 답이 없을 때)
     poke() {
       if (!this.on) return;
@@ -80,7 +82,8 @@
       if (!this.ready || this.pokeT) return;
       const ws = this.ws, at = Date.now();
       ws.send('ping');
-      this.pokeT = setTimeout(() => { this.pokeT = null; if (this.ws === ws && (this.heard || 0) < at) this.fell(ws, 0); }, this.time.poke);
+      const look = left => { this.pokeT = setTimeout(() => { this.pokeT = null; if (this.ws !== ws || (this.heard || 0) >= at) return; if (this.moving(left)) look(ws.bufferedAmount || 0); else this.fell(ws, 0); }, this.time.poke); };
+      look(ws.bufferedAmount || 0);
     }
     fell(ws, code) {
       if (this.ws !== ws || !ws) return;

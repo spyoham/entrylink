@@ -71,8 +71,17 @@ await test('팀 수 제한, 지우면 자리가 남', async () => {
   spare.push(...keys.slice(1));
   ok((await newTeam({ key: KEY, pub }))[0] === 409, '꽉 참'); const x = new Raw(sv, keys[0][1]); await x.auth(keys[0][0]); await x.ask('delTeam', { name: 'n0' }); await sleep(400); ok((await newTeam({ key: KEY, pub }))[0] === 200, '자리가 남');
 });
+await test('만들기만 하고 첫 작품을 안 올린 팀은 하루 뒤에 치우고, 작품이 있거나 누가 들어와 있는 팀은 그대로 둠', async () => {
+  const old = n => fetch(`http://${sv.host}/?old=${n}`), make = async n => { const k = await I.newKey(), [s, j] = await newTeam({ key: KEY, pub: k.pub, team: n, name: 'x' }); return [s, j && j.id, k]; };
+  const seen = async (id, k) => { const x = new Raw(sv, id); await x.auth(k).catch(() => {}); return x; };
+  ok((await make('꽉'))[0] === 409, '꽉 참'); const [k0, id0] = spare[0], x0 = await seen(id0, k0); // 빈 팀이지만 팀장이 들어와 있다
+  const [k1, id1] = spare[1], x1 = await seen(id1, k1), u = project(), hs = {}; for (const [k, v] of Object.entries(u)) hs[k] = U.sha(v); await x1.ask('up', { vs: Object.values(u) }); ok((await x1.ask('init', { u: hs })).r !== undefined, '작품 올림'); x1.close();
+  ok((await make('아직'))[0] === 409, '하루가 안 지나면 그대로'); await old(0); const [s, id] = await make('새 팀'); ok(s === 200, '빈 팀을 치워 자리가 남', s); await old(864e5);
+  ok(!x0.code, '들어와 있는 사람은 그대로', x0.code); const again = await seen(id1, k1); ok(!again.code && !!again.sid && !!(await again.ask('blobs', { hs: [hs['obj:o0']] })).r[hs['obj:o0']], '작품이 있는 팀은 그대로', again.code); const z = await seen(spare[2][1], spare[2][0]); await until(() => z.code, '없음'); ok(z.code === 4004, '치운 팀', z.code);
+  for (const [k, i, n] of [[k0, id0, spare[0][2]], [k1, id1, spare[1][2]]]) { const x = await seen(i, k); await x.ask('delTeam', { name: n }); } void id;
+});
 await test('잠들었다 깬 뒤에 팀을 지워도 자리가 나고, 조각을 지우면 저장소 크기가 준다', async () => {
-  const k = await I.newKey(); let [s, j] = await newTeam({ key: KEY, pub: k.pub, team: 'z', name: 'x' }); if (s === 409) { ok(true, ''); const [s2] = [s]; ok(s2 === 409, '꽉 참'); const t = spare.pop(), x = new Raw(sv, t[1]); await x.auth(t[0]); await x.ask('delTeam', { name: t[2] }); await sleep(400); [s, j] = await newTeam({ key: KEY, pub: k.pub, team: 'z', name: 'x' }); }
+  const k = await I.newKey(); let [s, j] = await newTeam({ key: KEY, pub: k.pub, team: 'z', name: 'x' }); if (s === 409 && spare.length) { ok(true, ''); const [s2] = [s]; ok(s2 === 409, '꽉 참'); const t = spare.pop(), x = new Raw(sv, t[1]); await x.auth(t[0]); await x.ask('delTeam', { name: t[2] }); await sleep(400); [s, j] = await newTeam({ key: KEY, pub: k.pub, team: 'z', name: 'x' }); }
   ok(s === 200, '만들기', [s, j]); const x = new Raw(sv, j.id); await x.auth(k); const vs = Array.from({ length: 8 }, (_, i) => S(Array.from({ length: 4e4 }, () => Math.random()))); for (const v of vs) ok((await x.ask('up', { vs: [v] })).r, '올리기');
   await sleep(600); const big = (await sv.probe(j.id)).size; await sv.probe(j.id, '&drop'); const small = (await sv.probe(j.id)).size; ok(big > 2e6 && small < big / 4, '크기', [big, small]);
   const b0 = (await sv.probe(j.id)).born; await sleep(14000); const q = await x.ask('delTeam', { name: 'z' }); ok(q.r === true || x.code === 4004, '지움', q); await sleep(500); ok((await sv.probe(j.id)).born > b0, '잠들었다 깨어남'); ok((await newTeam({ key: KEY, pub: k.pub, team: 'y', name: 'x' }))[0] === 200, '자리가 남');

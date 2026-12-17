@@ -5,7 +5,10 @@ import { Real, KEY } from './real.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import url from 'node:url';
 const HERE = path.dirname(url.fileURLToPath(import.meta.url)), EXT = path.resolve(HERE, process.env.EXT || '../extension'), SHOTS = path.join(HERE, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
-export const sv = new Real(8790); await sv.up({ vars: { MAX_TEAMS: '20' } });
+// LIVE=1이면 이 컴퓨터의 실행기 대신 실제로 올린 서버(server/MY-KEY.txt)에 붙고, 만든 팀은 끝에 지운다. 서버를 껐다 켜는 시험(e2e, e2e_features)에는 쓸 수 없다
+const LIVE = process.env.LIVE && /^\s*(https:\/\/(\S+?)\/#[0-9A-Za-z_-]{24,})\s*$/m.exec(fs.readFileSync(path.join(HERE, '../server/MY-KEY.txt'), 'utf8'));
+export const sv = LIVE ? { host: LIVE[2], kill() {}, async down() {}, clean() {} } : new Real(8790); if (!LIVE) await sv.up({ vars: { MAX_TEAMS: '20' } });
+const WHERE = LIVE ? LIVE[1] : `http://${sv.host}/#${KEY}`;
 let pass = 0, fail = 0;
 export const ok = (c, n, x) => { if (c) { pass++; console.log('  ok  ', n); } else { fail++; console.log('  FAIL', n, x === undefined ? '' : JSON.stringify(x)?.slice(0, 500)); } };
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -37,7 +40,7 @@ export async function user(name, { ext = EXT, dir = path.join(tmp, 'u' + users.l
     for (const t of [/^들어가기$/, /^바꾸고 들어가기$/]) await u.ui('.modal button.main').filter({ hasText: t }).click({ timeout: 2500 }).catch(() => {});
   };
   // 지금 작품으로 팀 만들기
-  u.make = async team => { await u.panel(); await u.ui('[data-n=name]').fill(name); await u.ui('[data-n=team]').fill(team); await u.ui('[data-n=where]').fill(`http://${sv.host}/#${KEY}`); await u.ui('button').filter({ hasText: '지금 작품으로 팀 만들기' }).click(); return until(async () => (await u.state()).phase === 'team', 90000); };
+  u.make = async team => { await u.panel(); await u.ui('[data-n=name]').fill(name); await u.ui('[data-n=team]').fill(team); await u.ui('[data-n=where]').fill(WHERE); await u.ui('button').filter({ hasText: '지금 작품으로 팀 만들기' }).click(); return until(async () => (await u.state()).phase === 'team', 90000); };
   u.join = async (link, as = name) => { await u.panel(); await u.ui('[data-n=inv]').fill(link); await u.ui('[data-n=name]').fill(as); await u.enter(); };
   u.mid = () => u.ev(() => __entrylink.app.me.mid);
   u.panel = async t => { await u.ev(t => __entrylink.ui.open(t), t); };
@@ -54,7 +57,8 @@ export const num = n => ({ type: 'number', params: [String(n)] });
 export const move = n => ({ type: 'move_direction', params: [num(n), null] });
 export const start = { type: 'when_run_button_click', params: [null] };
 export const same = async (...us) => until(async () => { const a = await Promise.all(us.map(u => u.code())); return a.every(x => x === a[0]); }, 15000);
-export async function done() { for (const u of users) { if (u.errs.length) ok(false, `${u.name} 페이지 오류 없음`, u.errs); await u.ctx.close().catch(() => {}); } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 잠긴 파일 */ } await sv.down(); sv.clean(); console.log(`\n${pass} 통과, ${fail} 실패`); process.exit(fail ? 1 : 0); }
+export async function done() { if (LIVE) for (const u of users) { const gone = await u.ev(async () => { const a = __entrylink.app; if (a.guest?.role?.role !== 'owner') return null; await a.delTeam(a.team.name); return true; }).catch(e => e.message); if (gone !== null) console.log('       시험팀 지우기:', gone); }
+  for (const u of users) { if (u.errs.length) ok(false, `${u.name} 페이지 오류 없음`, u.errs); await u.ctx.close().catch(() => {}); } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 잠긴 파일 */ } await sv.down(); sv.clean(); console.log(`\n${pass} 통과, ${fail} 실패`); process.exit(fail ? 1 : 0); }
 process.on('unhandledRejection', async e => { console.log('멈춤', e); for (const u of users) { try { console.log(u.name, await u.ev(() => __entrylink.app.diagnostics())); await u.shot('stop_' + u.name); } catch { /* 닫힘 */ } } fail++; await done(); });
 process.on('exit', () => sv.kill()); // 시험이 중간에 죽어도 내가 켠 서버는 남기지 않는다
 export { fs, tmp, path };

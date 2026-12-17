@@ -36,6 +36,8 @@ export class Room {
     const kv = new Map([['team', { name: I.cleanName(teamName, '팀', 30), t, id: this.team }], ['x:k:' + U.sha(pub, 64), { m: mid, t }], ['r:m/' + mid, { k: 'm/' + mid, t, by: mid, d: { name: I.cleanName(name), role: 'owner', scope: null, first: t } }], ['r:s', { k: 's', t, by: mid, d: { approvals: 1 } }]]);
     this.store.write([], { c: new Map(), kv }, null, false);
   }
+  // 만들기만 하고 첫 작품을 안 올린 팀인가. 'later': 지금 누가 들어와 있어 아직 모름
+  async unused() { return !this.store.exists() ? 'empty' : (await this.load()).repo.branches().length ? 'used' : this.list().length ? 'later' : 'empty'; }
   load() {
     if (!this.loading) this.loading = (async () => {
       const repo = await new R.Repo(this.store, { manual: true, limit: this.limits.mem, log: this.log }).open();
