@@ -6,8 +6,8 @@ const PART = 900_000, ZIP = 512, MANY = 80;
 
 export class SqlStore {
   // sql: { exec(글, ...값) → 줄들(rowsWritten 포함), databaseSize }, tx(f): 한 거래로
-  constructor(sql, tx) { this.sql = sql; this.tx = tx; this.rows = 0; this.slot = 0; }
-  q(text, ...v) { const c = this.sql.exec(text, ...v), a = c.toArray(); this.rows += c.rowsWritten || 0; return a; }
+  constructor(sql, tx) { this.sql = sql; this.tx = tx; this.rows = 0; this.reads = 0; this.slot = 0; } // rows 쓴 줄, reads 읽은 줄: 이 실행기가 켜진 뒤의 합
+  q(text, ...v) { const c = this.sql.exec(text, ...v), a = c.toArray(); this.rows += c.rowsWritten || 0; this.reads += c.rowsRead || 0; return a; }
   exists() { return this.q("SELECT name FROM sqlite_master WHERE name = 'r'").length > 0; }
   init() {
     this.tx(() => {
@@ -28,6 +28,7 @@ export class SqlStore {
   }
   // 하나만 읽는다. 커밋마다 바꾼 조각 목록(h:커밋)은 열 때 읽지 않고 이렇게 그때그때 읽는다
   get(k) { const a = this.q('SELECT d FROM r WHERE k = ? ORDER BY i', k); return a.length ? JSON.parse(a.map(x => x.d).join('')) : undefined; }
+  count(pre) { return this.q('SELECT COUNT(*) AS n FROM r WHERE i = 0 AND k >= ? AND k < ?', pre, pre + '￿')[0].n; }
   async getBlobs(hs) {
     const raw = new Map(), out = new Map();
     for (let i = 0; i < hs.length; i += MANY) {

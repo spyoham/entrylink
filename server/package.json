@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "setup": "node setup.mjs",
+    "teams": "node teams.mjs",
     "dev": "wrangler dev --local --port 8787",
     "deploy": "wrangler deploy"
   },

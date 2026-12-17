@@ -4,10 +4,14 @@ import U from '../../extension/src/util.js';
 import I from '../../extension/src/ident.js';
 import R from '../../extension/src/repo.js';
 import { Host, Refuse } from './host.js';
+import { near } from './gate.js';
+import { Meter } from './meter.js';
 
 // entries 모든 커밋이 바꾼 조각 수의 합, recs 기록(의견·PR·잠금·팀원) 전체의 글자 수,
 // old 지나간 값, mem 최근에 읽은 조각, held 작업본 하나가 들고 있는 글, heavy 편집 하나가 다루는 글이 이보다 많으면 조금씩 나눠 확인한다, bulk 한꺼번에 이보다 많이 바뀌면 글을 돌리지 않고 다시 받게 한다 (모두 글자 수)
-export const LIMITS = { members: 100, conns: 200, project: 40e6, unit: R.UNIT, units: 8000, team: 400e6, commits: 20000, entries: 1e6, recs: 3e6, rows: 100000, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 1.5e6, msg: 12e6 };
+// rows·q·t·r 무료 계정의 하루 한도: 쓴 줄, 요청, 깨어 있는 시간(초, 13,000GB-s ÷ 0.128GB), 읽은 줄(2026-12-17 Cloudflare 문서)
+// share 서버에 팀이 둘 이상일 때 한 팀이 하루 한도의 얼마까지 쓸 수 있는가, one 한 사람이 보내는 말은 하루 한도의 얼마까지
+export const LIMITS = { members: 100, conns: 200, project: 40e6, unit: R.UNIT, units: 8000, team: 400e6, commits: 20000, entries: 1e6, recs: 3e6, rows: 100000, q: 100000, t: 101562, r: 5e6, share: 0.6, one: 0.25, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 1.5e6, msg: 12e6 };
 // [1초에 몇 번, 몰아서 몇 번까지]
 const RATE = { all: [60, 600], cur: [12, 40], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
 const LIGHT = new Set(['commits', 'blobs', 'up', 'lock']);
@@ -22,11 +26,40 @@ const AUTH_MS = 15000, DEAD_MS = 150000, DAY = 864e5;
 export class Room {
   // conns(): 지금 이어진 연결 모두. 연결은 { att, setAtt(값), send(글), close(번호), seen() → 마지막으로 살아 있던 때 }
   // att: 본인 확인 전 { s: 0, n 문제, h 서버 주소, at }, 뒤 { s: 1, sid, mid, cid, key, lv, br, where } — 서버가 잠들었다 깨어도 남는다
-  constructor({ team, store, conns, erase, limits = {}, now = Date.now, log = () => {} }) {
-    Object.assign(this, { team, store, conns, now, log, onErase: erase, limits: { ...LIMITS, ...limits } });
+  // only(): 이 서버에 팀이 이 팀뿐인가
+  constructor({ team, store, conns, erase, only = async () => false, limits = {}, now = Date.now, log = () => {}, luck }) {
+    Object.assign(this, { team, store, conns, now, log, only, onErase: erase, limits: { ...LIMITS, ...limits } });
+    const { q, t, r, rows: w } = this.limits; this.meter = new Meter(store, { now, luck, most: { q, t, r, w } }); this.seen = { r: 0, w: 0 }; this.inside = 0; this.folk = new Map();
     this.pend = []; this.out = []; this.at = 0; this.ips = new Map(); this.ipT = 0; this.air = 0; this.inn = 0; this.reading = 0; this.waits = []; this.debts = new Map();
   }
   list() { return this.conns().filter(c => c.att && c.att.s === 1).map(c => ({ ...c.att, conn: c })); }
+
+  // ── 오늘 쓴 양 ──
+  // 요금이 매겨지는 것만 센다. 시간은 일을 하고 있거나 타이머가 남아 잠들지 못한 동안만(잠들 수 있는 채로 쉬는 시간은 무료)
+  tick(q = 0) {
+    const t = this.now(), { meter: m, store: s, seen } = this;
+    if (q) m.add('q', q);
+    if (this.awake) m.add('t', Math.min(120, (t - this.tickAt) / 1000));
+    this.tickAt = t; this.awake = !!(this.inside > 0 || this.timer || this.going || this.air > 0);
+    const r = s.reads - seen.r, w = s.rows - seen.w;
+    seen.r = s.reads; seen.w = s.rows;
+    m.add('r', r); m.add('w', w);
+    if (!this.dead && !this.closing && this.freeDay !== m.day.d && m.part >= this.limits.share) { this.closing = true; this.shut().catch(e => this.log('하루 몫', e)); }
+  }
+  // 이 팀의 하루 몫을 다 썼다: 들어온 편집을 저장하고 모두 끊는다. 서버에 이 팀뿐이면 나눌 상대가 없으므로 그대로 둔다
+  async shut() {
+    if (await this.only().catch(() => false)) { this.freeDay = this.meter.day.d; this.closing = false; return; }
+    if (this.host) { let t; await Promise.race([this.host.run(() => {}).then(() => this.drain(true)), new Promise(go => { t = setTimeout(go, 5000); })]).catch(() => {}); clearTimeout(t); }
+    if (!this.dead) this.end(4014);
+  }
+  // 한 사람이 오늘 보낸 말의 수. 확장을 고쳐 말을 쏟아붓는 팀원 하나가 팀의 하루 몫을 다 쓰지 못하게 한다
+  spoke(mid, n = 0) { const d = this.meter.day.d; let f = this.folk.get(mid); if (!f || f.d !== d) this.folk.set(mid, f = { d, n: 0 }); f.n += n; return f.n <= this.limits.q * 20 * this.limits.one; }
+  // 관리 명령(server/teams.mjs)에 보여 줄 것. 작품은 읽지 않는다
+  stat() {
+    if (!this.store.exists()) return null;
+    const team = this.store.get('team') || {}, gc = this.store.get('gc');
+    return { name: team.name || '', made: team.t || 0, last: Math.max(team.t || 0, Array.isArray(gc) ? gc[0] : gc || 0), people: this.store.count('r:m/'), now: this.list().length, size: this.store.size(), part: this.meter.part };
+  }
 
   // ── 저장소 ──
   create({ pub, name, teamName }) {
@@ -58,9 +91,6 @@ export class Room {
         },
       });
       host.replay(repo.journal); repo.journal = null;
-      const r = repo.extra.get('rows'), d = Math.floor(this.now() / DAY);
-      this.day = r && r.d === d ? r : { d, n: 0 };
-      this.store.rows = Math.max(this.store.rows, this.store.slot); // 잠들면서 잊은 것: 마지막으로 비운 뒤에 쓴 일지 줄 수만큼은 안다
       this.repo = repo; this.host = host;
       return host;
     })();
@@ -68,9 +98,7 @@ export class Room {
   }
   // 하루에 쓸 수 있는 줄이 정해져 있어, 많이 쓴 날은 더 모아서 쓴다(그만큼 남에게 조금 늦게 보인다)
   gap() {
-    const d = Math.floor(this.now() / DAY);
-    if (!this.day || this.day.d !== d) this.day = { d, n: 0 };
-    const used = (this.day.n + this.store.rows) / this.limits.rows;
+    const used = this.meter.day.w / this.limits.rows;
     return used < 0.2 ? 250 : used < 0.5 ? 1000 : used < 0.8 ? 3000 : 8000;
   }
   busy() { return this.pend.length > 0 || this.out.length > 0 || !!(this.repo && this.repo.pending()); }
@@ -79,7 +107,7 @@ export class Room {
     const t = this.now();
     if (this.at > t) this.at = 0; // 시계가 뒤로 갔다: 기다리기만 되풀이하지 않게
     const wait = this.at + this.gap() - t;
-    if (wait > 0) { if (!this.timer) this.timer = setTimeout(() => { this.timer = null; this.kick(); }, wait); return; }
+    if (wait > 0) { if (!this.timer) this.timer = setTimeout(() => { this.tick(); this.timer = null; this.kick(); }, wait); return; }
     this.flush();
   }
   // 모아 둔 것을 한 거래로 쓰고, 그다음에야 기다리던 말을 내보낸다
@@ -95,13 +123,12 @@ export class Room {
       if (need.length !== count) text = need.length ? JSON.stringify(need) : null;
       const end = blobs => {
         if (this.dead) return;
-        if (reset) q.kv.set('rows', this.day = { d: this.day.d, n: this.day.n + this.store.rows });
-        if (reset) this.store.rows = 0;
         this.store.write(blobs, q, text, reset);
         this.repo.going = null; this.going = false;
         if (reset) { this.logged = 0; this.compacting = false; } else this.logged = (this.logged || 0) + (text ? text.length : 0);
         for (const [c, t, u] of out) this.now_(c, t, u);
         this.written();
+        this.tick();
         if (!this.compacting && (this.store.slot > 150 || this.logged > 2e6)) { this.compacting = true; this.host.run(async () => { await this.host.compact(); this.reset = true; }).catch(e => this.crash(e)); if (this.tight()) this.tidy(this.host); }
         this.kick();
       };
@@ -109,8 +136,9 @@ export class Room {
     } catch (e) { this.crash(e); }
   }
   // 지금까지 모은 것을 간격을 기다리지 않고 바로 쓴다. 큰 글을 여러 개 받을 때 기억에 쌓이지 않게
-  async drain() {
-    while (!this.dead && (this.going || this.repo.pending())) { if (!this.going) { clearTimeout(this.timer); this.timer = null; this.flush(); } await this.wrote; }
+  // all: 아직 안 나간 편집과 답까지 모두
+  async drain(all = false) {
+    while (!this.dead && (this.going || (all ? this.busy() : this.repo.pending()))) { if (!this.going) { clearTimeout(this.timer); this.timer = null; this.flush(); } await this.wrote; }
     if (this.dead) throw new Refuse('다시 이어지는 중이에요.');
   }
   // 저장에 실패하면(하루 한도, 공간) 기억에 있는 것을 믿을 수 없다. 모두 끊고 저장된 데서 다시 시작한다.
@@ -157,26 +185,27 @@ export class Room {
   // 아직 저장되지 않은 것이 있으면 그 뒤에 보낸다
   send(conn, msg) { const str = typeof msg === 'string', text = str ? msg : JSON.stringify(msg), upd = str ? msg.startsWith('{"t":"upd"') : msg.t === 'upd'; if (this.going || this.busy()) this.out.push([conn, text, upd]); else this.now_(conn, text, upd); }
   // 까닭을 말로 먼저 보내고 끊는다. 닫힘 번호는 브라우저가 몇 초 늦게 알려 주거나, 중간에서 사라질 수 있다
-  drop(conn, code) { clearTimeout(conn.authT); conn.setAtt({ s: 9 }); this.forget(conn); this.now_(conn, JSON.stringify({ t: 'bye', c: code })); try { conn.close(code); } catch { /* 이미 끊김 */ } }
+  drop(conn, code) { conn.setAtt({ s: 9 }); this.forget(conn); this.now_(conn, JSON.stringify({ t: 'bye', c: code })); try { conn.close(code); } catch { /* 이미 끊김 */ } }
 
   // ── 들어오기 ──
   // 같은 주소에서 1분에 몇 번까지. 학교처럼 한 주소를 여럿이 쓰는 곳이 있어 넉넉하다. 주소는 기억에 1분만 두고 어디에도 적지 않는다
-  admit(ip) {
-    const t = this.now();
+  admit(from) {
+    const t = this.now(), ip = near(from);
     if (Math.abs(t - this.ipT) > 60000) { this.ips.clear(); this.ipT = t; }
     const n = (this.ips.get(ip) || 0) + 1;
     if (this.ips.size < 5000 || n > 1) this.ips.set(ip, n);
     if (n > 150) return false;
+    // 문제를 받고도 답하지 않는 연결은 다음 사람이 올 때 치운다. 저마다 타이머를 걸면 그동안 서버가 잠들지 못해, 열쇠 없이 접속만 해도 하루 한도를 태울 수 있다
     const all = this.conns(), wait = all.filter(c => c.att && c.att.s === 0).sort((a, b) => a.att.at - b.att.at);
-    if (wait.length >= 60) this.drop(wait[0], 4029);
+    while (wait.length && (wait.length >= 60 || Math.abs(t - wait[0].att.at) > AUTH_MS)) this.drop(wait.shift(), 4029);
     return all.length < this.limits.conns + 60;
   }
   open(conn, host) {
+    this.tick(1);
     const n = U.rid(24);
     conn.setAtt({ s: 0, n, h: host, tm: this.team, at: this.now() });
     try { if (!this.store.exists()) { this.drop(conn, 4004); return; } } catch (e) { this.log('저장소 열기', e); this.drop(conn, 4013); return; }
     this.now_(conn, JSON.stringify({ t: 'hi', v: I.PROTOCOL, n }));
-    conn.authT = setTimeout(() => { if (conn.att && (conn.att.s === 0 || conn.att.s === 2)) this.drop(conn, 4001); }, AUTH_MS); // 끝나면 지운다: 타이머가 남아 있으면 서버가 잠들지 못한다
   }
   async auth(conn, m) {
     const { n, h, tm } = conn.att;
@@ -190,13 +219,14 @@ export class Room {
       if (conn.att.s !== 2) return;
       const mid = host.enter(key, token, typeof m.name === 'string' ? I.cleanName(m.name) : '');
       if (typeof mid === 'number') return this.drop(conn, mid);
+      if (!this.spoke(mid)) return this.drop(conn, 4014);
       const t = this.now();
       for (const s of this.list()) if ((s.mid === mid && s.cid === cid) || (s.conn.seen() || t) < t - DEAD_MS) { this.drop(s.conn, 4029); host.all({ t: 'pr', gone: s.sid }); }
       const on = this.list();
       if (on.filter(s => s.mid === mid).length >= 6) return this.drop(conn, 4008);
       if (on.length >= this.limits.conns) return this.drop(conn, 4007);
       const s = { s: 1, sid: U.rid(6), mid, cid, key, lv: host.role(mid).level, br: null, where: null };
-      conn.setAtt(s); clearTimeout(conn.authT);
+      conn.setAtt(s);
       this.send(conn, { t: 'in', sid: s.sid, mid, team: this.repo.extra.get('team').name });
       host.all({ t: 'pr', one: { sid: s.sid, mid, br: null, where: null } }, o => o.sid !== s.sid);
       if (!on.length) this.tidy(host);
@@ -244,9 +274,11 @@ export class Room {
     b.n--;
     return true;
   }
-  async message(conn, data) {
+  async message(conn, data) { this.inside++; this.tick(1 / 20); try { await this.take(conn, data); } finally { this.inside--; this.tick(); } }
+  async take(conn, data) {
     const a = conn.att;
     if (this.dead || !a || a.s === 9 || a.s === 2) return;
+    if (a.s === 1 && !this.spoke(a.mid, 1)) return this.drop(conn, 4014);
     if (typeof data !== 'string') return this.drop(conn, 4009);
     if (data.length > (a.s === 0 ? 2000 : a.lv >= 1 ? this.limits.msg : 64000) || !this.rate(conn, 'all') || !R.light(data, 2e5)) return this.drop(conn, a.s ? 4029 : 4001);
     // 큰 글을 여럿이 한꺼번에 올리면 풀어 보지도 않고 잠시 뒤 다시 하라고 한다
@@ -255,7 +287,7 @@ export class Room {
     try { m = JSON.parse(data); } catch { return this.drop(conn, a.s ? 4029 : 4001); }
     this.inn += data.length;
     try {
-      if (a.s === 0) return await this.auth(conn, m);
+      if (a.s === 0) { try { return await this.auth(conn, m); } finally { if (conn.att.s === 2) this.drop(conn, 4029); } } // 저장소가 바빠 끝내지 못했으면 다시 오게
       if (!m || typeof m !== 'object') return this.drop(conn, 4029);
       // 커서와 보는 곳은 저장소를 열지 않고 바로 넘긴다(잠든 서버를 깨우는 일을 가볍게)
       if (m.t === 'cur') { if (!this.rate(conn, 'cur') || !a.where || !a.where.object) return; const t = JSON.stringify({ t: 'cur', sid: a.sid, c: U.cleanCur(m.c) }); for (const s of this.list()) if (s.sid !== a.sid && s.br === a.br && s.where && s.where.object === a.where.object) this.now_(s.conn, t); return; }
@@ -289,9 +321,10 @@ export class Room {
   // 연결이 끊김. a: 끊기 전의 att
   closed(conn) {
     const a = conn.att;
-    clearTimeout(conn.authT); conn.setAtt({ s: 9 }); this.forget(conn);
+    conn.setAtt({ s: 9 }); this.forget(conn);
     if (!a || a.s !== 1 || this.dead) return;
     for (const s of this.list()) this.send(s.conn, { t: 'pr', gone: a.sid });
+    this.tick();
     if (this.host) this.host.run(() => {}).catch(() => {}); // 아무도 안 보게 된 브랜치를 저장하고 내려놓는다
   }
 }

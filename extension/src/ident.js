@@ -83,6 +83,7 @@
     4009: { stop: true, m: '확장과 서버의 판이 달라요. 확장을 새 판으로 바꾸거나, 서버를 올린 사람에게 알려 주세요.' },
     4010: { stop: true, m: '이 기기의 연결을 끊었어요(다른 기기에서 "다른 기기 모두 끊기"를 누름).' },
     4013: { wait: 60000, m: '서버가 저장하지 못했어요(하루 무료 한도나 저장 공간이 찼을 수 있어요). 고친 것은 이 화면에 있고, 다시 이어지면 보내요.' },
+    4014: { wait: 600000, m: '오늘 이 팀이 쓸 수 있는 서버 한도를 다 썼어요. 오전 9시가 지나면 다시 이어져요. 고친 것은 이 화면에 있으니 엔트리에도 저장해 두세요.' },
     4029: { wait: 15000, m: '서버가 잠시 쉬어 달라고 했어요. 곧 다시 이어요.' },
   };
   return { PROTOCOL, LEVEL, NOBODY, newKey, sign, verify, authText, newToken, tokenHash, PUB, TEAM, TOKEN, MID, BR, LOCK, REASON, cleanName, COLORS, roster, HOST, wsUrl, webUrl, readCreate, invite, readInvite, teamOk, WHY };

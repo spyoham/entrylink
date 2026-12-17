@@ -1,16 +1,18 @@
 // 진짜 Cloudflare 실행기에서 하는 시험: node worker.mjs   (server 폴더에서 npm install을 먼저)
 import { I, U, S, User, Raw, project, blk, thread, sleep, until, settled, ok, test, done } from './lib.mjs';
-import { Real, ORIGIN, KEY } from './real.mjs';
+import { Real, ORIGIN, KEY, ADMIN } from './real.mjs';
 const sv = new Real(); await sv.up();
 const add = (u, o, id) => u.ed.edit('code:' + o, t => [...t, thread(blk('x', [], [], id))]);
 const count = (u, o, id) => u.ed.u['code:' + o].split(`"${id}"`).length - 1;
 const req = (p, o = {}) => fetch(`http://${sv.host}${p}`, { ...o, headers: { ...(o.origin === null ? {} : { origin: o.origin || ORIGIN }), ...o.headers } });
 const newTeam = async (body, o = {}) => { const r = await req('/new', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), ...o }); return [r.status, await r.json().catch(() => null), r]; };
-const pub = (await I.newKey()).pub;
+const pub = (await I.newKey()).pub, calls = async () => (await (await fetch(`http://${sv.host}/t/?calls`)).json()).n;
+const admin = async (o, h = {}) => { const r = await fetch(`http://${sv.host}/admin`, { method: 'POST', headers: h, body: JSON.stringify({ key: ADMIN, ...o }) }); return [r.status, await r.json().catch(() => null)]; };
 
-await test('첫 화면은 이름과 판만, 없는 길은 404, 보안 머리글', async () => {
-  const r = await req('/'); ok(S(await r.json()) === S({ name: 'entrylink', v: I.PROTOCOL }) && r.headers.get('x-content-type-options') === 'nosniff' && r.headers.get('cache-control') === 'no-store', '첫 화면');
-  for (const p of ['/x', '/t/', '/t/zz', '/t/' + 'a'.repeat(33), '/.env', '/new/']) ok((await req(p)).status === 404, p);
+await test('첫 화면은 안내 글만이고 서버 프로그램을 거치지 않으며, 없는 길은 404, 보안 머리글', async () => {
+  const r = await req('/'), t = await r.text(); ok(r.ok && t.includes('엔트리링크 서버') && !/<script|https?:/.test(t) && r.headers.get('x-content-type-options') === 'nosniff' && /default-src 'none'/.test(r.headers.get('content-security-policy')), '첫 화면');
+  const n = await calls(); for (const p of ['/', '/?x=1', '/robots.txt', '/?' + 'y'.repeat(2000)]) ok((await req(p)).ok, p); ok(await calls() === n, '고정 파일은 프로그램을 안 부름'); await req('/x'); ok(await calls() === n + 1, '(세는 것이 맞는지)');
+  for (const p of ['/_headers', '/index.js', '/x', '/t/', '/t/zz', '/t/' + 'a'.repeat(33), '/.env', '/new/']) ok((await req(p)).status === 404, p);
 });
 await test('팀 만들기: 다른 사이트·틀린 열쇠·열쇠 없음·큰 글·깨진 글은 거절, 팀 수가 차면 거절', async () => {
   ok((await newTeam({ key: KEY, pub }, { origin: 'https://evil.test' }))[0] === 403 && (await newTeam({ key: KEY, pub }, { origin: null }))[0] === 403, '다른 사이트');
@@ -65,6 +67,24 @@ await test('내보내기·초대장 횟수·팀 지우기가 진짜 서버에서
   await A.ask('setRole', { mid: x.mid, role: 'none' }); await until(() => x.code, '끊김'); ok(x.code === 4003, '내보냄', x.code);
   await A.ask('delTeam', { name: '시험팀' }); await until(() => A.code === 4004 && B.code === 4004, '끊김'); const z = new Raw(sv, A.id); await until(() => z.code, '없음'); ok(z.code === 4004, '없어진 팀', z.code); const p = await sv.probe(A.id); ok(p.b === 0 && p.r === 0, '비워짐', p);
 });
+await test('지어낸 팀 번호로 쏟아부어도 팀 서버가 생기지 않고, 본인 확인 없이 붙잡고 있어도 서버가 잠듦', async () => {
+  const k = await I.newKey(), id = await sv.make(k.pub, 'x', 'q'), p0 = await sv.probe(id), codes = {}; for (let i = 0; i < 400; i += 50) await Promise.all(Array.from({ length: 50 }, async () => { const x = new Raw(sv, U.rid(16)); await until(() => x.code, '끊김', 8000); codes[x.code] = (codes[x.code] || 0) + 1; }));
+  const p1 = await sv.probe(id); ok(p1.made === p0.made && codes[4004] >= 8 && codes[4004] <= 30, '새로 생긴 서버', [p1.made - p0.made, codes]); await sleep(61000);
+  const xs = Array.from({ length: 20 }, () => new Raw(sv, id)); await Promise.all(xs.map(x => x.wait('hi'))); const p2 = await sv.probe(id); ok(p2.socks === 20 && !p2.stuck, '붙잡은 연결', p2); await sleep(12500); const p3 = await sv.probe(id); ok(p3.made > p2.made && p3.socks === 20, '12초 안에 잠듦(전에는 15초 동안 못 잠)', [p2, p3]);
+  const a = new Raw(sv, id); ok(await a.auth(k), '팀장은 들어옴'); await a.ask('delTeam', { name: 'q' }); for (const x of xs) x.close(); await sleep(400);
+});
+await test('이 팀 번호를 아는 사람이 접속을 쏟아붓는 동안에도, 들어와 있는 팀원의 편집은 그대로 오감', async () => {
+  await sleep(61000); const a = await User.boss(sv, project()); await until(() => a.ready, '팀장', 20000); const b = await a.friend('나'); await settled([a, b]); const p0 = await sv.probe(a.id); let on = true, n = 0, shut = 0; const lat = [];
+  const flood = Promise.all(Array.from({ length: 40 }, async () => { while (on) { n++; await new Promise(go => { const ws = new sv.WS(I.wsUrl(sv.host, a.id)), t = setTimeout(() => { ws.close(); go(); }, 3000); ws.onopen = () => {}; ws.onmessage = () => { ws.send('x'.repeat(100)); }; ws.onerror = ws.onclose = () => { shut++; clearTimeout(t); go(); }; }); } }));
+  for (let i = 0; i < 40; i++) { const id = 'F' + i, t = Date.now(); add(i % 2 ? a : b, 'o' + i % 2, id); await until(() => count(i % 2 ? b : a, 'o' + i % 2, id) === 1, '닿음 ' + id, 8000); lat.push(Date.now() - t); await sleep(150); } on = false; await flood; lat.sort((x, y) => x - y);
+  const p1 = await sv.probe(a.id); console.log(`       접속 ${n}번을 쏟아붓는 동안 편집 40개: 가운데 ${lat[20]}ms, 가장 늦은 것 ${lat[39]}ms. 팀 서버가 센 요청은 하루 한도의 ${(p1.use.q / 1000).toFixed(1)}%`);
+  ok(a.net.n === 0 && b.net.n === 0 && a.ready && b.ready, '안 끊김'); ok(n > 600 && lat[39] < 3000, '늦어짐', [n, lat[39]]); ok(p1.use.q - p0.use.q < 1500, '팀 서버까지 온 것', [p0.use, p1.use]); await settled([a, b]); await a.ask('delTeam', { name: '시험팀' }); await sleep(61000);
+});
+await test('관리: 열쇠가 있어야 하고 브라우저에서는 못 부르며, 목록을 보고 팀을 지움', async () => {
+  ok((await admin({ do: 'list' }, { origin: ORIGIN }))[0] === 404, '브라우저'); for (const key of ['', KEY, ADMIN + 'x', null, { a: 1 }]) ok((await admin({ key, do: 'list' }))[0] === 403, '틀린 열쇠 ' + key); ok((await req('/admin')).status === 404, 'GET');
+  const k = await I.newKey(), id = await sv.make(k.pub, '팀장', '지울 팀'), x = new Raw(sv, id); await x.auth(k); const [s, j] = await admin({ do: 'list' }), t = j.teams.find(y => y.id === id); ok(s === 200 && t.name === '지울 팀' && t.people === 1 && t.now === 1 && t.size > 0 && t.part >= 0 && t.part < 0.1, '목록', j); ok(!S(j).includes(k.pub), '열쇠는 안 나감');
+  ok((await admin({ do: 'del', id: '0'.repeat(32) }))[0] === 404 && (await admin({ do: 'del', id: '../x' }))[0] === 400 && (await admin({ do: 'x' }))[0] === 400, '틀린 부탁'); ok((await admin({ do: 'del', id }))[0] === 200, '지움'); await until(() => x.code, '끊김'); ok(x.code === 4004, '들어와 있던 사람', x.code); ok(!(await admin({ do: 'list' }))[1].teams.some(y => y.id === id), '명부에서 빠짐'); const p = await sv.probe(id); ok(p.b === 0 && p.r === 0, '비워짐', p);
+});
 const spare = [];
 await test('팀 수 제한, 지우면 자리가 남', async () => {
   const keys = []; for (let i = 0; i < 6; i++) { const k = await I.newKey(), [s, j] = await newTeam({ key: KEY, pub: k.pub, team: 'n' + i, name: 'x' }); ok(s === 200, '만들기 ' + i, [s, j]); keys.push([k, j.id, 'n' + i]); }
@@ -72,7 +92,7 @@ await test('팀 수 제한, 지우면 자리가 남', async () => {
   ok((await newTeam({ key: KEY, pub }))[0] === 409, '꽉 참'); const x = new Raw(sv, keys[0][1]); await x.auth(keys[0][0]); await x.ask('delTeam', { name: 'n0' }); await sleep(400); ok((await newTeam({ key: KEY, pub }))[0] === 200, '자리가 남');
 });
 await test('만들기만 하고 첫 작품을 안 올린 팀은 하루 뒤에 치우고, 작품이 있거나 누가 들어와 있는 팀은 그대로 둠', async () => {
-  const old = n => fetch(`http://${sv.host}/?old=${n}`), make = async n => { const k = await I.newKey(), [s, j] = await newTeam({ key: KEY, pub: k.pub, team: n, name: 'x' }); return [s, j && j.id, k]; };
+  const old = n => fetch(`http://${sv.host}/t/?old=${n}`), make = async n => { const k = await I.newKey(), [s, j] = await newTeam({ key: KEY, pub: k.pub, team: n, name: 'x' }); return [s, j && j.id, k]; };
   const seen = async (id, k) => { const x = new Raw(sv, id); await x.auth(k).catch(() => {}); return x; };
   ok((await make('꽉'))[0] === 409, '꽉 참'); const [k0, id0] = spare[0], x0 = await seen(id0, k0); // 빈 팀이지만 팀장이 들어와 있다
   const [k1, id1] = spare[1], x1 = await seen(id1, k1), u = project(), hs = {}; for (const [k, v] of Object.entries(u)) hs[k] = U.sha(v); await x1.ask('up', { vs: Object.values(u) }); ok((await x1.ask('init', { u: hs })).r !== undefined, '작품 올림'); x1.close();

@@ -1,6 +1,7 @@
 // 엔트리·Cloudflare 없는 시험: node unit.mjs [이름의 일부]   (V=1 이면 기록을 함께 보여 줌)
 import crypto from 'node:crypto';
 import { Net, M, U, I, M3, R, Server, User, Raw, project, num, blk, thread, sleep, until, settled, ok, rejects, test, done, S, stats, dump, server_erased } from './lib.mjs';
+import { Gate, near } from '../server/src/gate.js'; import { Meter } from '../server/src/meter.js';
 const val = (u, o, i) => JSON.parse(u.ed.u['code:' + o])[0][i];
 const team = async (...names) => { const sv = new Server(), a = await User.boss(sv, project()); await until(() => a.ready, '팀장'); const rest = []; for (const n of names) rest.push(await a.friend(...[].concat(n))); await settled([a, ...rest]); return [sv, a, ...rest]; };
 
@@ -523,12 +524,42 @@ await test('무작위 깨진 말 6000개를 편집자가 보내도 서버와 다
   await sv.nap(a.id); const n = await a.friend('새로'); await settled([a, b, n]);
 });
 await test('본인 확인 전에 무작위 말 2000개: 모두 끊기고 저장소에 아무것도 안 남음', async () => {
-  const [sv, a] = await team(), r = n => Math.floor(Math.random() * n), t = sv.team(a.id), w = t.sql.writes;
+  const [sv, a] = await team(), r = n => Math.floor(Math.random() * n), t = sv.team(a.id), w = t.sql.writes, rows = () => ['b', 'r', 'j'].map(n => t.sql.db.prepare('SELECT * FROM ' + n + (n === 'r' ? " WHERE k <> 'day'" : '')).all().length), was = rows();
   for (let i = 0; i < 2000; i += 50) {
     const xs = Array.from({ length: 50 }, (_, j) => { const x = raw(sv, a.id); x.ws.ip = 'ip' + i + j; return x; });
     await Promise.all(xs.map(async x => { if (!await x.wait('hi')) return; x.send(r(2) ? { t: 'auth', v: 3, pub: r(2) ? (await I.newKey()).pub : junk(r), sig: r(2) ? 'A'.repeat(86) : junk(r), cid: r(2) ? U.rid(6) : junk(r), k: r(2) ? I.newToken() : junk(r), name: junk(r) } : junk(r) ?? 'x'); await until(() => x.code, '끊김'); }));
   }
-  ok(t.sql.writes === w && a.ready, '쓴 줄', t.sql.writes - w);
+  ok(S(rows()) === S(was) && t.sql.writes - w < 60 && a.ready, '쓴 양을 어림해 적는 줄(day) 말고는 그대로', t.sql.writes - w);
+});
+await test('열쇠 없이 접속만 하고 답하지 않는 연결은 서버를 깨워 두지 못하고, 다음 사람이 올 때 치워짐', async () => {
+  const [sv, a] = await team(), t = sv.team(a.id); await until(() => !t.room.busy() && !t.room.timer && !t.room.inside, '조용'); t.room.tick(); const xs = Array.from({ length: 30 }, () => raw(sv, a.id)); await Promise.all(xs.map(x => x.wait('hi')));
+  ok(!t.room.awake && t.room.conns().every(c => !c.authT), '타이머 없음'); ok(xs.every(x => !x.code), '아직 이어짐'); await sv.nap(a.id); sv.skew = 16000; const y = raw(sv, a.id); await y.wait('hi'); await until(() => xs.every(x => x.code === 4029), '치움', 1000); ok(!y.code && a.ready, '나머지는 그대로');
+});
+await test('쓴 양 세기: 수시로 잠들어 기억을 잃어도 합이 맞고, 적는 줄은 얼마 안 됨', async () => {
+  for (const each of [0.05, 1, 700]) { let kept = null, rows = 0, now = 864e8; const store = { exists: () => true, get: () => (kept ? JSON.parse(kept) : undefined), put: (k, v) => { rows++; kept = S(v); } }; const most = { q: 1e5, t: 1e5, r: 5e6, w: 1e5 }, n = 50000 / each;
+    for (let i = 0, m; i < n; i++) { if (i % 3 === 0) m = new Meter(store, { now: () => now, most }); m.add('q', each); } const m = new Meter(store, { now: () => now, most }); ok(Math.abs(m.part - 0.5) < 0.13 && rows < 400, each + '씩', [m.part, rows]); now += 864e5; ok(m.part === 0, '다음 날은 처음부터'); }
+});
+await test('쉬는 동안은 시간을 세지 않고, 일하거나 타이머가 남은 동안만 셈', async () => {
+  const [sv, a] = await team(), { room } = sv.team(a.id); room.meter.luck = () => 0; room.meter.most.t = 500; const t0 = room.meter.day.t; await until(() => !room.busy() && !room.timer && !room.inside && !room.going, '조용'); room.tick(); const t1 = room.meter.day.t;
+  sv.skew += 60000; room.tick(); ok(room.meter.day.t === t1, '쉬는 1분은 무료'); room.timer = setTimeout(() => {}, 1e6); room.tick(); sv.skew += 60000; room.tick(); clearTimeout(room.timer); room.timer = null; ok(Math.abs(room.meter.day.t - t1 - 60) < 2, '타이머가 있던 1분은 셈', [t0, t1, room.meter.day.t]);
+});
+await test('한 팀이 하루 몫을 다 쓰면 그 팀만 저장하고 쉬고, 다른 팀은 그대로이며, 다음 날 다시 열림', async () => {
+  const sv = new Server(), a = await User.boss(sv, project()), b = await User.boss(sv, project()); await until(() => a.ready && b.ready, '두 팀'); const room = sv.room(sv.team(a.id)); I.WHY[4014].wait = 200;
+  room.gap = () => 60000; room.at = room.now(); add(a, 'o0', 'LAST'); await until(() => room.pend.length, '서버에 닿았고 아직 안 적음'); room.meter.add('r', room.limits.r * 0.61); room.tick(); await until(() => a.code === 4014, '쉼'); ok(room.dead && b.ready, '그 팀만'); ok((await dump(sv, a.id)).units['code:o0'].includes('"LAST"'), '끊기 전에 저장함'); ok(sv.team(a.id).sql.db.prepare("SELECT d FROM r WHERE k = 'day'").get(), '적어 둠');
+  add(b, 'o0', 'B'); await settled([b]); await sleep(600); ok(!a.ready || a.code === 4014, '다시 와도 쉼'); sv.skew = 864e5; await until(() => a.ready, '다음 날'); await settled([a]); ok(count(a, 'o0', 'LAST') === 1, '편집은 남음');
+});
+await test('서버에 팀이 하나뿐이면 몫을 나누지 않음', async () => { const [sv, a, b] = await team('나'), { room } = sv.team(a.id); room.meter.day.q = 90000; room.tick(); await sleep(50); ok(!room.dead && room.freeDay, '그대로'); add(a, 'o0', 'Z'); await settled([a, b]); });
+await test('말을 쏟아붓는 팀원은 그 사람만 그날 쉬고, 팀은 그대로 됨', async () => {
+  const sv = new Server({ limits: { q: 200 } }), a = await User.boss(sv, project()); await until(() => a.ready, '팀장'); const b = await a.friend('나'), key = await I.newKey(), token = (await a.invite({ role: 'viewer' })).token, x = raw(sv, a.id); await x.auth(key, { token }); sv.room(sv.team(a.id)).limits.share = Infinity;
+  for (let i = 0; i < 3000 && !x.code; i++) { x.send({ t: 'cur', c: { x: i, y: 1 } }); if (i % 50 === 0) { await sleep(1); for (const c of sv.team(a.id).socks) c.rate = undefined; } } await until(() => x.code, '끊김'); ok(x.code === 4014, '끊김', x.code); const y = raw(sv, a.id); await y.auth(key); ok(y.code === 4014, '다시 와도', y.code);
+  add(b, 'o0', 'Q'); await settled([a, b]); ok(a.ready && b.ready, '팀은 그대로'); sv.skew = 864e5; const z = raw(sv, a.id); ok(await z.auth(key), '다음 날');
+});
+await test('문지기: 주소마다 1분에 정한 만큼, IPv6은 /64로 세고, 지어낸 팀 번호는 명부를 몇 번만 부르고, 있는 팀은 공격 중에도 들어옴', async () => {
+  let now = 1e6, asks = 0; const g = new Gate({ now: () => now, max: { most: 100 } }), has = async id => { asks++; return id.startsWith('ok'); };
+  let n = 0; for (let i = 0; i < 50; i++) if (g.hit('a', 10)) n++; ok(n === 10 && g.hit('b', 10), '주소마다'); now += 61000; ok(g.hit('a', 10), '1분 뒤'); for (let i = 0; i < 1000; i++) ok(g.hit('z' + i, 1), '처음 보는 주소는 막지 않음'); ok(g.n.size <= 100, '기억'); now += 61000;
+  ok(near('2001:DB8:0:1::5') === near('2001:db8:0:1:ffff:1:2:3') && near('2001:db8:0:1::5') !== near('2001:db8:0:2::5') && near('::1') === '0:0:0:0' && near('fe80::') === 'fe80:0:0:0' && near('1.2.3.4') === '1.2.3.4', 'IPv6', near('2001:DB8:0:1::5'));
+  ok(await g.known('ok1', has) === true && await g.known('no', has) === false, '있음·없음'); asks = 0; let later = 0; for (let i = 0; i < 5000; i++) if (await g.known('x' + i, has, { ip: 'bad' }) === null) later++; ok(asks <= 15 && await g.known('ok3', has, { ip: 'good' }) === true, '한 주소가 쏟아부어도 다른 주소의 처음 온 사람은 됨', asks); for (let i = 0; i < 5000; i++) if (await g.known('y' + i, has, { ip: 'p' + i }) === null) later++; ok(asks <= 60 && later > 9900, '물은 수', asks); ok(await g.known('ok1', has) === true, '아는 팀은 그대로'); ok(await g.known('ok2', has, { ip: 'new' }) === null, '처음 보는 것은 잠시 뒤'); now += 61000; ok(await g.known('ok2', has) === true, '1분 뒤');
+  ok(await g.known('err', async () => { throw new Error(); }) === true && !g.yes.has('err'), '명부가 답을 못 하면 들여보냄');
 });
 await test('몰아치면 그 사람만 끊기고, 커서는 조용히 줄고, 너무 큰 말과 많은 창은 안 받음', async () => {
   const [sv, a, b] = await team('나'), mk = async (o = {}) => { const x = raw(sv, a.id); await x.auth(await I.newKey(), { token: (await a.invite(o)).token }); return x; };

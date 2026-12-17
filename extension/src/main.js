@@ -187,7 +187,7 @@
           if (app.net !== net) return;
           app.conn = { state: s, detail: d };
           if (s === 'refused') { refused(e, d).catch(x => log('나가기', x)); return; }
-          if (s === 'retry' && d === 4013 && app.phase === 'team' && Date.now() - (app.warnAt || 0) > 6e5) { app.warnAt = Date.now(); ui.toast(I.WHY[d].m, 'warn', 15000); }
+          if (s === 'retry' && (d === 4013 || d === 4014) && app.phase === 'team' && Date.now() - (app.warnAt || 0) > 6e5) { app.warnAt = Date.now(); ui.toast(I.WHY[d].m, 'warn', 15000); }
           if (app.phase === 'busy') busy({ search: '서버에 잇는 중…', on: '팀 작품을 받는 중…', retry: I.WHY[d] ? I.WHY[d].m : '서버에 닿지 못했어요. 인터넷을 확인해 주세요. 계속 다시 해 보고 있어요.' }[s]);
           soon();
         },

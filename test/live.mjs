@@ -38,7 +38,7 @@ async function team(units, f) {
   ok(a.code === 4004, '시험팀 지움', a.code); if (a.code === 4004) fs.rmSync(LEFT, { force: true }); await a.stop();
 }
 await sweep();
-for (let i = 0, l = []; i < 5; i++) { const t = performance.now(); const r = await fetch(`https://${host}/`); l.push(Math.round(performance.now() - t)); if (i === 4) console.log('서버', (await r.json()).name, ' 가까운 곳', r.headers.get('cf-ray')?.split('-')[1], ' 첫 화면', l.join(' ') + 'ms'); else await r.text(); }
+for (let i = 0, l = []; i < 5; i++) { const t = performance.now(); const r = await fetch(`https://${host}/`); l.push(Math.round(performance.now() - t)); if (i === 4) console.log('서버', (await r.text(), r.status), ' 가까운 곳', r.headers.get('cf-ray')?.split('-')[1], ' 첫 화면', l.join(' ') + 'ms'); else await r.text(); }
 
 if (!process.env.SKIP) console.log('■ 세 명이 함께');
 if (!process.env.SKIP) await team(project(), async (a, all) => {

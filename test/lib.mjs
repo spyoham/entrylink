@@ -23,7 +23,7 @@ export class Sql {
     if (this.fail === 'all' || (this.fail && !read)) throw new Error('Exceeded allowed rows (시험)');
     const st = this.db.prepare(q), rows = read ? st.all(...v) : [], n = read ? 0 : Number(st.run(...v).changes);
     this.writes += n;
-    return { toArray: () => rows, rowsWritten: n };
+    return { toArray: () => rows, rowsWritten: n, rowsRead: rows.length };
   }
   get databaseSize() { return this.size ?? this.db.prepare('SELECT (SELECT page_count FROM pragma_page_count()) * (SELECT page_size FROM pragma_page_size()) AS n').get().n; }
   tx(f) { this.db.exec('BEGIN'); try { f(); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; } }
@@ -40,7 +40,7 @@ export class Server {
   team(id) { if (!this.teams.has(id)) this.teams.set(id, { id, sql: new Sql(), socks: new Set() }); return this.teams.get(id); }
   room(t) {
     if (!t.room || t.room.dead) {
-      t.room = new Room({ team: t.id, store: new SqlStore(t.sql, f => t.sql.tx(f)), limits: this.limits, log: this.log, now: () => Date.now() + this.skew, conns: () => [...t.socks].filter(c => !c.gone), erase: async () => { server_erased.push(t.room.repo.extra.get('team').id); t.sql = new Sql(); } });
+      t.room = new Room({ team: t.id, store: new SqlStore(t.sql, f => t.sql.tx(f)), limits: this.limits, log: this.log, only: async () => (this.alone ?? [...this.teams.values()].filter(x => x.sql.db.prepare("SELECT name FROM sqlite_master WHERE name = 'r'").all().length).length < 2), now: () => Date.now() + this.skew, conns: () => [...t.socks].filter(c => !c.gone), erase: async () => { server_erased.push(t.room.repo.extra.get('team').id); t.sql = new Sql(); } });
     }
     return t.room;
   }
