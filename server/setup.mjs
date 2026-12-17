@@ -22,7 +22,7 @@ save('');
 console.log('2. 서버 올리기');
 const secrets = path.join(tmp, 'secrets.json'), out = path.join(tmp, 'out.json');
 fs.writeFileSync(secrets, JSON.stringify({ CREATE_KEY: key }), { mode: 0o600 }); // 명령줄에 쓰면 다른 프로그램에 보인다
-if (wrangler(['deploy', '--secrets-file', secrets], { env: { WRANGLER_OUTPUT_FILE_PATH: out } }).status !== 0) stop('서버를 올리지 못했어요. 위의 글을 확인해 주세요.');
+if (wrangler(['deploy', '--secrets-file', secrets], { env: { WRANGLER_OUTPUT_FILE_PATH: out } }).status !== 0) stop('서버를 올리지 못했어요. 위의 글을 확인해 주세요.\n  "verify your email address"가 보이면: Cloudflare가 보낸 확인 메일의 링크를 누른 뒤 npm run setup 을 다시 해 주세요.');
 fs.rmSync(secrets);
 const line = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)).find(x => x.type === 'deploy'), home = line && (line.targets || []).map(t => /^(https:\/\/|http:\/\/localhost)/.test(t) ? t : 'https://' + t).find(t => /^https?:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(t));
 if (!home) stop('서버는 올라갔는데 주소를 알아내지 못했어요. Cloudflare 화면에서 주소를 확인해 주세요. 열쇠는 MY-KEY.txt에 있어요.');
