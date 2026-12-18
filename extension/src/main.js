@@ -94,7 +94,7 @@
     needEditor();
     if (!name) throw new Error('팀 이름을 적어 주세요.');
     const srv = I.readCreate(where);
-    if (!srv) throw new Error("만들기 주소가 맞지 않아요. 서버를 올릴 때 나온 'https://…workers.dev/#…' 줄을 그대로 붙여 넣어 주세요.");
+    if (!srv) throw new Error("만들기 주소가 맞지 않아요. 서버를 만들 때 나온 'https://…workers.dev/#…' 줄을 그대로 붙여 넣어 주세요.");
     const units = await screenUnits(), out = fitTeam(units);
     if (out.length && await ui.ask('엔트리 밖의 주소를 뺄까요?', `${out.slice(0, 5).join(', ')}${out.length > 5 ? ` 등 ${out.length}곳` : ''}에 엔트리 밖의 주소로 된 그림·소리·모델이 있어요. 그대로 두면 작품을 여는 팀원의 인터넷 주소(IP)가 그곳에 알려져서 팀 작품에는 넣을 수 없어요.\n빼고 만들거나, 파일을 내려받아 엔트리에 올린 뒤 다시 만들어 주세요.`, [{ label: '빼고 만들기', kind: 'main' }, { label: '취소' }]) !== 0) return;
     await openBook();

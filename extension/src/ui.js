@@ -2,6 +2,8 @@
 (function (root) {
   'use strict';
   const M3 = root.EtMerge, T = root.EtText, I = root.EtIdent;
+  // 이 확장의 주소(chrome-extension://…/). 이 스크립트는 페이지 세계에서 돌아 chrome.runtime이 없어서, 오류 글에 찍히는 제 주소에서 읽는다. 못 읽으면 길을 말로 알려 준다
+  const HOME = (/chrome-extension:\/\/[a-p]{32}\//.exec(String(new Error().stack)) || [''])[0];
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; font-family: "Pretendard","NanumGothic","Malgun Gothic",sans-serif; }
@@ -315,7 +317,7 @@
         teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), (t.old || t.why) && el('div', { class: 'sub' }, t.old ? '예전 판(v1)의 팀이에요. 작품을 꺼내 새 팀을 만들 수 있어요.' : t.why)), !t.old && B('들어가기', () => app.open(t.team.id, name()), 'main'), (t.old || t.been) && B('꺼내기', () => app.salvage(t.team.id), '', { title: '이 컴퓨터에 남은 작품을 화면에 꺼냅니다(서버 없이)' }), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 작품 사본과 내 열쇠를 지워요. 서버의 팀은 그대로 있지만, 다시 들어오려면 새 초대장이나 복구 링크가 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 복구 링크가 없으면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
         el('h4', {}, '초대받았어요'), input('inv', { area: true, placeholder: '초대 링크(또는 복구 링크)를 붙여 넣으세요' }), B('팀에 들어가기', () => app.join(val('inv'), name()).then(() => { form.inv = ''; }), 'main wide'),
         el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }), el('div', { style: 'margin-top:6px' }, input('where', { class: 'secret', autocomplete: 'off', spellcheck: 'false', placeholder: '만들기 주소 (https://…workers.dev/#…)' })), B('지금 작품으로 팀 만들기', async () => { await app.createTeam(val('team'), name(), val('where')); form.where = form.team = ''; }, 'wide'),
-        el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 만들기 주소의 서버(Cloudflare)에 저장돼요. 만들기 주소는 서버를 올린 사람이 갖고 있어요. ', el('a', { href: 'https://github.com/spyoham/entrylink#서버-올리기', target: '_blank', rel: 'noopener noreferrer' }, '서버 올리는 법')),
+        el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 만들기 주소의 서버(Cloudflare)에 저장돼요. 만들기 주소는 서버를 만든 사람이 갖고 있어요. 서버가 아직 없으면 ', HOME ? el('a', { href: HOME + 'setup.html', target: '_blank', rel: 'noopener' }, '여기서 무료로 만들 수 있어요') : '브라우저 주소창 오른쪽의 퍼즐 조각 → 엔트리링크 → 서버 만들기에서 무료로 만들 수 있어요', '.'),
       ];
     }
     const CONN = { search: ['warn', '서버에 잇는 중…'], on: ['on', '연결됨'], retry: ['warn', '끊김 · 다시 잇는 중. 고친 것은 이 화면에 있고, 이어지면 보내요'], refused: ['bad', ''], off: ['', ''] };

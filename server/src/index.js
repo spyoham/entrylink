@@ -2,7 +2,8 @@
 //  GET  /          public/의 안내 글. 이 프로그램을 거치지 않아 아무리 많이 와도 하루 한도를 쓰지 않는다(wrangler.jsonc의 assets)
 //  POST /new       팀 만들기(만들기 열쇠 CREATE_KEY가 있어야 함)
 //  GET  /t/<팀>    웹소켓. 문지기(gate.js)를 지나고, 들어온 뒤 본인 확인을 한다(room.js)
-//  POST /admin     팀 목록과 지우기(관리 열쇠 ADMIN_KEY가 있어야 함). 서버를 올린 사람이 teams.mjs로만 쓴다
+//  POST /admin     팀 목록과 지우기(관리 열쇠 ADMIN_KEY가 있어야 함). 서버를 올린 사람이 teams.mjs나 확장의 '내 서버' 화면으로 쓴다
+//  GET  /version.json  서버의 판(public/). 확장의 '서버 만들기' 화면이 서버가 열렸는지 볼 때 읽는다
 // 기록(로그)에는 주소·이름·작품 내용을 남기지 않는다.
 import { DurableObject } from 'cloudflare:workers';
 import U from '../../extension/src/util.js';
@@ -18,7 +19,7 @@ const origins = env => String(env.ALLOW_ORIGIN || 'https://playentry.org').split
 const log = (what, e) => console.warn(what, e instanceof Error ? e.name : ''); // 오류 글에는 작품 내용이 섞일 수 있어 종류만
 
 const HEAD = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' };
-const gate = new Gate(), TEAM = /^[0-9a-f]{32}$/, strong = k => typeof k === 'string' && k.length >= 24, teamsOf = env => num(env.MAX_TEAMS, 20, 10000);
+const gate = new Gate(), TEAM = /^[0-9a-f]{32}$/, EXT = /^chrome-extension:\/\/[a-p]{32}$/, strong = k => typeof k === 'string' && k.length >= 24, teamsOf = env => num(env.MAX_TEAMS, 20, 10000);
 const index = env => env.INDEX.get(env.INDEX.idFromName('index')), team = (env, id) => env.TEAM.get(env.TEAM.idFromName(id));
 const busy = cors => json({ e: '너무 자주 요청했어요. 잠시 뒤 다시 해 주세요.' }, 429, { 'retry-after': '60', ...cors });
 const json = (o, status = 200, more = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...HEAD, ...more } });
@@ -35,8 +36,8 @@ export default {
       if (req.method !== 'POST') return json({ e: 'POST만 됩니다.' }, 405, cors);
       return create(req, env, cors);
     }
-    // 브라우저에서는 부를 수 없고(Origin이 있으면 없는 길), 열쇠를 설정하지 않은 서버에는 없는 길이다
-    if (url.pathname === '/admin' && req.method === 'POST' && !origin && strong(env.ADMIN_KEY)) return gate.hit('n' + ip, GATE.make) ? admin(req, env) : busy();
+    // 웹 페이지에서는 부를 수 없고(Origin이 있으면 없는 길), 열쇠를 설정하지 않은 서버에는 없는 길이다. 확장 프로그램의 화면(확장의 '내 서버')만 Origin이 있어도 된다: 웹 페이지는 그 Origin을 꾸며 낼 수 없다
+    if (url.pathname === '/admin' && req.method === 'POST' && (!origin || EXT.test(origin)) && strong(env.ADMIN_KEY)) { const back = origin ? { 'access-control-allow-origin': origin, vary: 'origin' } : {}; return gate.hit('n' + ip, GATE.make) ? admin(req, env, back) : busy(back); }
     const id = url.pathname.startsWith('/t/') ? url.pathname.slice(3) : '';
     if (TEAM.test(id) && req.method === 'GET') {
       if (!ok) return json({ e: '여기서는 부를 수 없어요.' }, 403); // 다른 사이트가 방문자의 브라우저로 붙는 것을 막는다
@@ -76,7 +77,7 @@ async function readSmall(req, max) {
 }
 async function create(req, env, cors) {
   // 만들기 열쇠가 없거나 짧으면 아무도 팀을 만들 수 없다(설정을 빠뜨려도 열려 있지 않게)
-  if (!strong(env.CREATE_KEY)) return json({ e: '서버에 만들기 열쇠가 설정되지 않았어요. 서버를 올린 사람이 server 폴더에서 npm run setup을 해야 해요.' }, 503, cors);
+  if (!strong(env.CREATE_KEY)) return json({ e: "서버에 만들기 열쇠가 설정되지 않았어요. 서버를 만든 사람이 서버를 다시 올려야 해요(확장의 '서버 만들기' 화면이나 npm run setup)." }, 503, cors);
   let m;
   try { m = JSON.parse(await readSmall(req, 4000)); } catch { m = null; }
   if (!m || typeof m.key !== 'string' || !await same(m.key, env.CREATE_KEY)) return json({ e: '만들기 열쇠가 맞지 않아요.' }, 403, cors);
@@ -88,20 +89,20 @@ async function create(req, env, cors) {
 }
 
 // 관리 명령. 팀의 작품 내용은 주지 않는다
-async function admin(req, env) {
+async function admin(req, env, back) {
   let m;
   try { m = JSON.parse(await readSmall(req, 1000)); } catch { m = null; }
-  if (!m || typeof m.key !== 'string' || !await same(m.key, env.ADMIN_KEY)) return json({ e: '관리 열쇠가 맞지 않아요.' }, 403);
+  if (!m || typeof m.key !== 'string' || !await same(m.key, env.ADMIN_KEY)) return json({ e: '관리 열쇠가 맞지 않아요.' }, 403, back);
   if (m.do === 'list') {
     const ids = await index(env).list(TEAM.test(m.after) ? m.after : '', 40);
-    return json({ teams: await Promise.all(ids.map(async id => ({ id, ...await team(env, id).stat().catch(() => ({ e: 1 })) }))), next: ids.length === 40 ? ids[39] : null });
+    return json({ teams: await Promise.all(ids.map(async id => ({ id, ...await team(env, id).stat().catch(() => ({ e: 1 })) }))), next: ids.length === 40 ? ids[39] : null }, 200, back);
   }
   if (m.do === 'del' && TEAM.test(m.id)) {
-    if (!await index(env).has(m.id)) return json({ e: '없는 팀이에요.' }, 404);
+    if (!await index(env).has(m.id)) return json({ e: '없는 팀이에요.' }, 404, back);
     await team(env, m.id).wipe(); await index(env).remove(m.id);
-    return json({ ok: 1 });
+    return json({ ok: 1 }, 200, back);
   }
-  return json({ e: '요청 모양이 맞지 않아요.' }, 400);
+  return json({ e: '요청 모양이 맞지 않아요.' }, 400, back);
 }
 
 // 만든 팀의 번호만 적어 두는 명부(팀 수 제한, 있는 팀인지 확인)

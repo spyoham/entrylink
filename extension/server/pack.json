@@ -1,0 +1,110 @@
+{
+ "v": "2.1",
+ "name": "entrylink",
+ "module": "index.js",
+ "sha": "3306380d6d709274d8cd1670c181a40ab14f2ba533c4e4c88a856d4afbf7b04d",
+ "query": "?excludeScript=true&bindings_inherit=strict",
+ "date": "2025-08-01",
+ "meta": {
+  "main_module": "index.js",
+  "bindings": [
+   {
+    "name": "ALLOW_ORIGIN",
+    "type": "plain_text",
+    "text": "https://playentry.org"
+   },
+   {
+    "name": "MAX_TEAMS",
+    "type": "plain_text",
+    "text": "20"
+   },
+   {
+    "name": "MAX_MEMBERS",
+    "type": "plain_text",
+    "text": "100"
+   },
+   {
+    "name": "MAX_PROJECT_MB",
+    "type": "plain_text",
+    "text": "40"
+   },
+   {
+    "name": "MAX_TEAM_MB",
+    "type": "plain_text",
+    "text": "400"
+   },
+   {
+    "name": "TEAM_SHARE",
+    "type": "plain_text",
+    "text": "60"
+   },
+   {
+    "name": "ROWS_PER_DAY",
+    "type": "plain_text",
+    "text": "100000"
+   },
+   {
+    "name": "TEAM",
+    "type": "durable_object_namespace",
+    "class_name": "Team"
+   },
+   {
+    "name": "INDEX",
+    "type": "durable_object_namespace",
+    "class_name": "Index"
+   }
+  ],
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": [],
+  "code_update_strategy": {
+   "mode": "deferred",
+   "max_delay": 300
+  },
+  "keep_bindings": [
+   "secret_text",
+   "secret_key"
+  ],
+  "assets": {
+   "config": {
+    "run_worker_first": [
+     "/t/*",
+     "/new",
+     "/admin"
+    ],
+    "_headers": "/*\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Referrer-Policy: no-referrer\n/version.json\n  Access-Control-Allow-Origin: *\n"
+   }
+  },
+  "observability": {
+   "enabled": false
+  }
+ },
+ "migrations": [
+  {
+   "tag": "v1",
+   "new_sqlite_classes": [
+    "Team",
+    "Index"
+   ]
+  }
+ ],
+ "assets": [
+  {
+   "path": "/index.html",
+   "hash": "8e0d95d0ccc97ba0438cd8a14eea7877",
+   "type": "text/html; charset=utf-8",
+   "text": "<!doctype html>\n<html lang=\"ko\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width\">\n<meta name=\"robots\" content=\"noindex\">\n<title>엔트리링크 서버</title>\n<h1>엔트리링크 서버</h1>\n<p>이 주소는 엔트리링크 확장 프로그램이 씁니다. 여기에는 볼 것이 없어요.</p>\n</html>\n"
+  },
+  {
+   "path": "/robots.txt",
+   "hash": "7449a33a1700b7073a75b43477194126",
+   "type": "text/plain; charset=utf-8",
+   "text": "User-agent: *\nDisallow: /\n"
+  },
+  {
+   "path": "/version.json",
+   "hash": "5ec5993e1d96f78705b577040211e612",
+   "type": "application/json",
+   "text": "{\"entrylink\":\"2.1\"}\n"
+  }
+ ]
+}

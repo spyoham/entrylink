@@ -3,8 +3,8 @@
   "description": "엔트리링크 시험",
   "scripts": {
     "test": "node --no-warnings unit.mjs && node --no-warnings setup.mjs",
-    "worker": "node --no-warnings worker.mjs",
-    "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs",
+    "worker": "node --no-warnings worker.mjs && node --no-warnings wizard.mjs",
+    "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs && node --no-warnings e2e_setup.mjs",
     "big": "node --no-warnings e2e_big.mjs",
     "live": "node --no-warnings live.mjs",
     "mem": "node --no-warnings mem.mjs"

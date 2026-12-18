@@ -2,3 +2,5 @@
   X-Content-Type-Options: nosniff
   Content-Security-Policy: default-src 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
+/version.json
+  Access-Control-Allow-Origin: *
