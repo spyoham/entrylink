@@ -309,3 +309,7 @@ npm run live      # 실제로 올린 내 서버(server/MY-KEY.txt). 하루 무�
 [entryroot-CONNECT](https://github.com/kim1tlqkf/entryroot-CONNECT) v0.2.7 (MIT, © 2026 EntryRoot) — `extension/lib/`의 `merge.js`, `sync.js`, `entry-adapter.js`. 고치지 않고 그대로 썼습니다. 제작자의 허락을 받아 참고했습니다. 라이선스 전문은 `extension/lib/entryroot-CONNECT.LICENSE`에 있습니다.
 
 엔트리·네이버 커넥트재단·Cloudflare와 관계없는 비공식 프로그램입니다.
+
+## 라이선스
+
+Copyright (C) 2026 spyoham. **GNU AGPL v3**(`AGPL-3.0-only`)로 나눕니다. 누구나 쓰고 고치고 나눌 수 있지만, 고친 것을 나누거나 서버로 서비스하면 그 소스도 같은 라이선스로 공개해야 합니다. 보증은 없습니다. 전문은 `LICENSE`에 있습니다. 위 "가져온 코드"는 원래의 MIT 그대로입니다.

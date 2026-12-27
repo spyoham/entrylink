@@ -3,6 +3,7 @@
   "private": true,
   "version": "2.1.0",
   "type": "module",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "setup": "node setup.mjs",
     "teams": "node teams.mjs",
