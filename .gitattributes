@@ -1,3 +1,5 @@
 server/public/** text eol=lf
 extension/server/** text eol=lf
 extension/lib/room.js text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
