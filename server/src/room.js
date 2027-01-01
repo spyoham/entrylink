@@ -14,9 +14,11 @@ import { Meter } from './meter.js';
 // journal 일지가 이만큼 쌓이면 작업본째 저장하고 비운다
 export const LIMITS = { members: 100, conns: 200, project: 40e6, unit: R.UNIT, units: 8000, team: 400e6, commits: 20000, entries: 1e6, recs: 3e6, rows: 100000, q: 100000, t: 101562, r: 5e6, share: 0.6, one: 0.1, journal: 400, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 1.5e6, msg: 12e6 };
 // [1초에 몇 번, 몰아서 몇 번까지]
-const RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+const RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], chat: [0.5, 6], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
 // 본인 확인에 실패한 주소: 10분 동안 벌점이 STRIKES를 넘으면 그 주소를 받지 않는다. 학교처럼 여럿이 한 주소를 쓰는 곳에서 못 쓰는 초대장을 돌려도 닿지 않는 크기
 const STRIKES = 100, STRIKE_MS = 600000;
+// 채팅: 글 하나의 길이, 남겨 두는 수(늦게 들어온 사람에게 보여 줌)
+const CHAT_MAX = 300, CHAT_KEEP = 50;
 const LIGHT = new Set(['commits', 'blobs', 'up', 'lock']);
 // 이만큼 보낼 때마다 받았다는 답을 듣는다. 답을 못 들은 글이 모두 합쳐 AIR를 넘으면 새로 읽어 주지 않고, 한 연결이 AIR를 넘거나 모두 합쳐 AIR_ALL을 넘으면 끊는다
 const BULKY = 2e5, AIR = 12e6, AIR_ALL = 36e6, AIR_MS = 90000;
@@ -257,7 +259,9 @@ export class Room {
       if (on.length >= this.limits.conns) return this.drop(conn, 4007);
       const s = { s: 1, sid: U.rid(6), mid, cid, key, lv: host.role(mid).level, br: null, where: null };
       conn.setAtt(s);
-      this.send(conn, { t: 'in', sid: s.sid, mid, team: this.repo.extra.get('team').name, pace: this.paced });
+      this.send(conn, { t: 'in', sid: s.sid, mid, team: this.repo.extra.get('team').name, pace: this.paced, chat: 1 });
+      const past = host.sec('chat');
+      if (past && past.length) this.send(conn, { t: 'chat', list: past });
       host.all({ t: 'pr', one: { sid: s.sid, mid, br: null, where: null } }, o => o.sid !== s.sid);
       if (!on.length) this.tidy(host);
     });
@@ -323,12 +327,27 @@ export class Room {
       if (m.t === 'cur') { if (!this.rate(conn, 'cur') || !a.where || !a.where.object) return; const t = JSON.stringify({ t: 'cur', sid: a.sid, c: U.cleanCur(m.c) }); for (const s of this.list()) if (s.sid !== a.sid && s.br === a.br && s.where && s.where.object === a.where.object) this.now_(s.conn, t); return; }
       if (m.t === 'where') { if (!this.rate(conn, 'where')) return; conn.setAtt({ ...a, where: U.cleanWhere(m.where) }); const t = JSON.stringify({ t: 'pr', one: { sid: a.sid, mid: a.mid, br: a.br, where: conn.att.where } }); for (const s of this.list()) this.send(s.conn, t); return; }
       if (m.t === 'ok') return this.landed(conn, m.n);
+      if (m.t === 'chat') return await this.chat(conn, m);
       if (m.t === 'put') return await this.put(conn, m);
       if (m.t === 'hello') return await this.hello(conn, m);
       if (m.t === 'ask') return await this.ask(conn, m);
     } catch (e) { this.log('받기', e); if (!this.host) { this.loading = null; this.crash(e); } } finally { this.inn -= data.length; } // 저장소를 열지 못함(하루 읽기 한도 등)
   }
   me(conn) { return { ...conn.att, conn }; }
+  // 팀 채팅: 브랜치와 권한에 상관없이 모두에게 간다. 누가 보냈는지는 서버가 적는다
+  async chat(conn, m) {
+    const text = I.cleanName(m.m, '', CHAT_MAX);
+    if (!text) return;
+    if (!this.rate(conn, 'chat')) return this.send(conn, { t: 'chat', slow: 1 });
+    const host = await this.load();
+    await this.line(conn, () => host.run(() => {
+      if (conn.att.s !== 1) return;
+      const one = { mid: conn.att.mid, at: this.now(), m: text };
+      host.setSec('chat', [...(host.sec('chat') || []), one].slice(-CHAT_KEEP));
+      host.all({ t: 'chat', one });
+      this.kick();
+    })).catch(e => this.log('채팅', e));
+  }
   async put(conn, m) {
     if (!this.rate(conn, 'put')) return this.drop(conn, 4029);
     const host = await this.load(), pid = typeof m.pid === 'string' ? m.pid.slice(0, 80) : null;

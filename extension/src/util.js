@@ -86,7 +86,13 @@
     for (const k of ['scene', 'object', 'objectName', 'func', 'funcName', 'mode']) { const v = short(w[k]); if (v) o[k] = v; }
     return o;
   };
-  const cleanCur = c => (c && typeof c === 'object' ? { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null } : null);
+  const cleanCur = c => {
+    if (!c || typeof c !== 'object') return null;
+    const out = { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null };
+    // 기준이 되는 블록 묶음과 거기서 잰 자리(overlay.js)
+    if (out.x !== null && short(c.a) && Number.isFinite(c.ax) && Number.isFinite(c.ay)) Object.assign(out, { a: short(c.a), ax: c.ax, ay: c.ay });
+    return out;
+  };
   const cleanPerson = p => ({ sid: short(p && p.sid, 40), mid: short(p && p.mid, 40), br: short(p && p.br) || null, where: cleanWhere(p && p.where) });
 
   // 커서를 몇 ms마다 보낼지(0이면 안 보냄). 서버가 받는 말 20개가 하루 10만 번 한도의 1번이라 아껴 보낸다: 팀이 클수록 드물게 해서,

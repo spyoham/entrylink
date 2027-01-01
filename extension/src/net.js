@@ -55,7 +55,7 @@
         this.ready = true; this.pinged = 0;
         this.pingT = setInterval(() => this.ping(), this.time.ping);
         this.state('on');
-        this.hooks.onUp({ sid: U.short(m.sid, 40), mid: U.short(m.mid, 40), name: I.cleanName(m.team, '팀', 30), pace: U.pace(m.pace), send: x => { if (this.ws === ws) ws.send(JSON.stringify(x)); }, ask: (w, a) => (this.ws === ws ? this.ask(w, a) : Promise.reject(lost('팀과 연결되어 있지 않아요.'))) });
+        this.hooks.onUp({ sid: U.short(m.sid, 40), mid: U.short(m.mid, 40), name: I.cleanName(m.team, '팀', 30), pace: U.pace(m.pace), chat: m.chat === 1, send: x => { if (this.ws === ws) ws.send(JSON.stringify(x)); }, ask: (w, a) => (this.ws === ws ? this.ask(w, a) : Promise.reject(lost('팀과 연결되어 있지 않아요.'))) });
       }
     }
     take(m) {

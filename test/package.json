@@ -4,7 +4,7 @@
   "scripts": {
     "test": "node --no-warnings unit.mjs && node --no-warnings setup.mjs",
     "worker": "node --no-warnings worker.mjs && node --no-warnings wizard.mjs",
-    "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs && node --no-warnings e2e_setup.mjs",
+    "e2e": "node --no-warnings e2e.mjs && node --no-warnings e2e_admin.mjs && node --no-warnings e2e_features.mjs && node --no-warnings e2e_upgrade.mjs && node --no-warnings e2e_setup.mjs && node --no-warnings e2e_p2p.mjs",
     "big": "node --no-warnings e2e_big.mjs",
     "live": "node --no-warnings live.mjs",
     "mem": "node --no-warnings mem.mjs"

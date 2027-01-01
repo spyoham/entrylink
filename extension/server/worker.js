@@ -153,7 +153,12 @@ var require_util = __commonJS({
         }
         return o;
       }, "cleanWhere");
-      const cleanCur = /* @__PURE__ */ __name((c) => c && typeof c === "object" ? { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null } : null, "cleanCur");
+      const cleanCur = /* @__PURE__ */ __name((c) => {
+        if (!c || typeof c !== "object") return null;
+        const out = { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null };
+        if (out.x !== null && short(c.a) && Number.isFinite(c.ax) && Number.isFinite(c.ay)) Object.assign(out, { a: short(c.a), ax: c.ax, ay: c.ay });
+        return out;
+      }, "cleanCur");
       const cleanPerson = /* @__PURE__ */ __name((p) => ({ sid: short(p && p.sid, 40), mid: short(p && p.mid, 40), br: short(p && p.br) || null, where: cleanWhere(p && p.where) }), "cleanPerson");
       const curGap = /* @__PURE__ */ __name((people, pace2 = 1) => pace2 > 0 ? Math.min(3e3, Math.max(300, people * 100)) * pace2 : 0, "curGap");
       const pace = /* @__PURE__ */ __name((k) => k === 0 || k === 3 ? k : 1, "pace");
@@ -253,7 +258,8 @@ var require_ident = __commonJS({
         4010: { stop: true, m: '\uC774 \uAE30\uAE30\uC758 \uC5F0\uACB0\uC744 \uB04A\uC5C8\uC5B4\uC694(\uB2E4\uB978 \uAE30\uAE30\uC5D0\uC11C "\uB2E4\uB978 \uAE30\uAE30 \uBAA8\uB450 \uB04A\uAE30"\uB97C \uB204\uB984).' },
         4013: { wait: 6e4, m: "\uC11C\uBC84\uAC00 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC5B4\uC694(\uD558\uB8E8 \uBB34\uB8CC \uD55C\uB3C4\uB098 \uC800\uC7A5 \uACF5\uAC04\uC774 \uCC3C\uC744 \uC218 \uC788\uC5B4\uC694). \uACE0\uCE5C \uAC83\uC740 \uC774 \uD654\uBA74\uC5D0 \uC788\uACE0, \uB2E4\uC2DC \uC774\uC5B4\uC9C0\uBA74 \uBCF4\uB0B4\uC694." },
         4014: { wait: 6e5, m: "\uC624\uB298 \uC774 \uD300\uC5D0\uC11C \uC4F8 \uC218 \uC788\uB294 \uC11C\uBC84 \uD55C\uB3C4\uB97C \uB2E4 \uC37C\uC5B4\uC694. \uC624\uC804 9\uC2DC\uAC00 \uC9C0\uB098\uBA74 \uB2E4\uC2DC \uC774\uC5B4\uC838\uC694. \uACE0\uCE5C \uAC83\uC740 \uC774 \uD654\uBA74\uC5D0 \uC788\uC73C\uB2C8 \uC5D4\uD2B8\uB9AC\uC5D0\uB3C4 \uC800\uC7A5\uD574 \uB450\uC138\uC694." },
-        4029: { wait: 15e3, m: "\uC11C\uBC84\uAC00 \uC7A0\uC2DC \uC26C\uC5B4 \uB2EC\uB77C\uACE0 \uD588\uC5B4\uC694. \uACE7 \uB2E4\uC2DC \uC774\uC5B4\uC694." }
+        4029: { wait: 15e3, m: "\uC11C\uBC84\uAC00 \uC7A0\uC2DC \uC26C\uC5B4 \uB2EC\uB77C\uACE0 \uD588\uC5B4\uC694. \uACE7 \uB2E4\uC2DC \uC774\uC5B4\uC694." },
+        4040: { wait: 1e4, m: "\uD300\uC7A5\uC774 \uC544\uC9C1 \uC774 \uD300\uC5D0 \uB4E4\uC5B4\uC640 \uC788\uC9C0 \uC54A\uC544\uC694. P2P \uD300\uC740 \uD300\uC7A5\uC774 \uB4E4\uC5B4\uC640 \uC788\uC5B4\uC57C \uD574\uC694. \uB4E4\uC5B4\uC624\uBA74 \uC800\uC808\uB85C \uC774\uC5B4\uC838\uC694." }
       };
       return { PROTOCOL, LEVEL: LEVEL2, NOBODY, newKey, sign, verify, authText, newToken, tokenHash, PUB, TEAM: TEAM2, TOKEN, MID, BR: BR2, LOCK: LOCK2, REASON: REASON2, cleanName, COLORS, roster, HOST, wsUrl, webUrl, readCreate, invite, readInvite, teamOk, WHY };
     });
@@ -3564,9 +3570,11 @@ var Meter = class {
 
 // src/room.js
 var LIMITS = { members: 100, conns: 200, project: 4e7, unit: import_repo3.default.UNIT, units: 8e3, team: 4e8, commits: 2e4, entries: 1e6, recs: 3e6, rows: 1e5, q: 1e5, t: 101562, r: 5e6, share: 0.6, one: 0.1, journal: 400, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 15e5, msg: 12e6 };
-var RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+var RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], chat: [0.5, 6], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
 var STRIKES = 100;
 var STRIKE_MS = 6e5;
+var CHAT_MAX = 300;
+var CHAT_KEEP = 50;
 var LIGHT = /* @__PURE__ */ new Set(["commits", "blobs", "up", "lock"]);
 var BULKY = 2e5;
 var AIR = 12e6;
@@ -3987,7 +3995,9 @@ var Room = class {
       if (on.length >= this.limits.conns) return this.drop(conn, 4007);
       const s = { s: 1, sid: import_util3.default.rid(6), mid, cid, key, lv: host.role(mid).level, br: null, where: null };
       conn.setAtt(s);
-      this.send(conn, { t: "in", sid: s.sid, mid, team: this.repo.extra.get("team").name, pace: this.paced });
+      this.send(conn, { t: "in", sid: s.sid, mid, team: this.repo.extra.get("team").name, pace: this.paced, chat: 1 });
+      const past = host.sec("chat");
+      if (past && past.length) this.send(conn, { t: "chat", list: past });
       host.all({ t: "pr", one: { sid: s.sid, mid, br: null, where: null } }, (o) => o.sid !== s.sid);
       if (!on.length) this.tidy(host);
     });
@@ -4107,6 +4117,7 @@ var Room = class {
         return;
       }
       if (m.t === "ok") return this.landed(conn, m.n);
+      if (m.t === "chat") return await this.chat(conn, m);
       if (m.t === "put") return await this.put(conn, m);
       if (m.t === "hello") return await this.hello(conn, m);
       if (m.t === "ask") return await this.ask(conn, m);
@@ -4122,6 +4133,20 @@ var Room = class {
   }
   me(conn) {
     return { ...conn.att, conn };
+  }
+  // 팀 채팅: 브랜치와 권한에 상관없이 모두에게 간다. 누가 보냈는지는 서버가 적는다
+  async chat(conn, m) {
+    const text2 = import_ident2.default.cleanName(m.m, "", CHAT_MAX);
+    if (!text2) return;
+    if (!this.rate(conn, "chat")) return this.send(conn, { t: "chat", slow: 1 });
+    const host = await this.load();
+    await this.line(conn, () => host.run(() => {
+      if (conn.att.s !== 1) return;
+      const one = { mid: conn.att.mid, at: this.now(), m: text2 };
+      host.setSec("chat", [...host.sec("chat") || [], one].slice(-CHAT_KEEP));
+      host.all({ t: "chat", one });
+      this.kick();
+    })).catch((e) => this.log("\uCC44\uD305", e));
   }
   async put(conn, m) {
     if (!this.rate(conn, "put")) return this.drop(conn, 4029);

@@ -119,4 +119,8 @@ await test('확장이 올린 것을 진짜 실행기로 켜면 서버로 돈다:
 });
 await sv.down(); sv.clean(); for (const f of fakes) f.close();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 잠긴 파일 */ }
+await test('확장의 lib/room.js(P2P의 방)는 지금 서버 코드를 묶은 것: 다르면 npm run pack', async () => {
+  const { bundle } = await import('../server/browser.mjs');
+  ok(await bundle() === fs.readFileSync(path.join(EXT, 'lib/room.js'), 'utf8'), '묶음이 옛것');
+});
 done();

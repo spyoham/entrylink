@@ -2,6 +2,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Net, M, U, I, M3, R, Server, User, Raw, project, num, blk, thread, sleep, until, settled, ok, rejects, test, done, S, stats, dump, server_erased } from './lib.mjs';
+import { network, memDisk } from './fakepeer.mjs';
+import P2P from '../extension/src/p2p.js';
+import { Room } from '../server/src/room.js';
+import { Editor } from './lib.mjs';
 import { Gate, near } from '../server/src/gate.js'; import { Meter } from '../server/src/meter.js';
 const val = (u, o, i) => JSON.parse(u.ed.u['code:' + o])[0][i];
 const team = async (...names) => { const sv = new Server(), a = await User.boss(sv, project()); await until(() => a.ready, '팀장'); const rest = []; for (const n of names) rest.push(await a.friend(...[].concat(n))); await settled([a, ...rest]); return [sv, a, ...rest]; };
@@ -801,5 +805,72 @@ await test('40명이 함께 편집: 맞춰지는 시간, 서버가 보내는 양
   for (let k = 0; k < 5; k++) { for (const u of us) { add(u, 'o' + (n % 20), 'L' + n); n++; } await sleep(1000); }
   await settled(us, 60000); const ms = Date.now() - t0; for (let i = 0; i < n; i++) ok(count(a, 'o' + (i % 20), 'L' + i) === 1, '편집 ' + i);
   console.log(`       ${n}개 편집, 모두 같아지기까지 ${ms}ms, 보낸 양 ${((stats.outBytes - o0) / 1e6).toFixed(1)}MB, 받은 말 ${stats.in - i0}개, 쓴 줄 ${t.sql.writes - w0}`);
+});
+console.log('채팅');
+await test('팀 채팅: 브랜치·권한에 상관없이 모두에게 가고, 보낸 사람은 서버가 적고, 나중에 온 사람도 지난 글을 받음', async () => {
+  const [sv, a, b] = await team('나'), v = await a.friend('보기', 'viewer');
+  await b.ask('branch', { name: '옆', from: 'main' }); await b.go('옆');
+  ok(a.guest.canChat && b.guest.say('  안녕\u202e하세요\n<b>  '), '보냄'); await until(() => a.guest.chats.length === 1 && b.guest.chats.length === 1 && v.guest.chats.length === 1, '모두 받음');
+  ok(a.guest.chats[0].m === '안녕하세요<b>' && a.guest.chats[0].mid === b.mid && Math.abs(a.guest.chats[0].at - Date.now()) < 5000, '글', a.guest.chats[0]);
+  v.guest.say('보기 권한도 말함'); await until(() => a.guest.chats.length === 2, '보기 권한');
+  a.guest.link.send({ t: 'chat', m: 'x'.repeat(5000), mid: v.mid, at: 1 }); await until(() => b.guest.chats.length === 3, '긴 글'); ok(b.guest.chats[2].m.length === 300 && b.guest.chats[2].mid === a.mid && b.guest.chats[2].at > 1, '서버가 줄이고 보낸 사람과 때를 적음', b.guest.chats[2]);
+  a.guest.link.send({ t: 'chat', m: '   ' }); a.guest.link.send({ t: 'chat', m: { x: 1 } }); await sleep(100); ok(b.guest.chats.length === 3 && !a.code, '빈 글은 버림');
+  await sv.nap(a.id);
+  const c = await a.friend('늦게'); await until(() => c.guest.chats.length === 3, '지난 글', 3000); ok(S(c.guest.chats) === S(a.guest.chats), '같은 글');
+  await c.guest.attach(c.link); await c.guest.enter('main'); ok(c.guest.chats.length === 3, '지난 글이 접속 준비보다 먼저 와도 남음'); await settled([a, c]);
+  const before = a.toasts.length; for (let i = 0; i < 20; i++) b.guest.say('도배' + i); await until(() => b.toasts.some(t => /너무 빨리/.test(t)), '빨리 보냄'); await sleep(200); ok(a.guest.chats.length < 15 && !b.code && a.toasts.length === before, '몇 개만 가고 끊기지는 않음', a.guest.chats.length);
+  const room = sv.room(sv.team(a.id)), h = await room.load(); await h.run(() => h.setSec('chat', Array.from({ length: 50 }, (_, i) => ({ mid: a.mid, at: 1, m: '옛' + i }))));
+  c.guest.say('마지막'); await until(() => a.guest.chats.at(-1).m === '마지막', '마지막'); ok(h.sec('chat').length === 50 && h.sec('chat')[0].m === '옛1', '50개만 남김', h.sec('chat').length);
+});
+await test('커서는 가까운 블록 묶음에서 잰 자리를 함께 보내고, 서버는 그 칸만 넘김', async () => {
+  const [sv, a, b] = await team('나'), where = { object: 'o0' };
+  for (const u of [a, b]) u.guest.link.send({ t: 'where', where });
+  await until(() => a.guest.near(where).length === 1 && b.guest.near(where).length === 1, '같은 오브젝트');
+  const got = async c => { b.curs = []; await sleep(250); a.guest.link.send({ t: 'cur', c }); await until(() => b.curs.length, '커서'); return b.curs[0][1]; };
+  ok(S(await got({ x: 1, y: 2, sel: 's', a: 'blk', ax: 3, ay: 4, evil: 1 })) === S({ x: 1, y: 2, sel: 's', a: 'blk', ax: 3, ay: 4 }), '기준 블록');
+  ok(S(await got({ x: 1, y: 2, sel: null, a: 'blk', ax: 'x', ay: 4 })) === S({ x: 1, y: 2, sel: null }) && S(await got({ x: null, y: null, a: 'blk', ax: 1, ay: 1 })) === S({ x: null, y: null, sel: null }), '어긋난 것은 뺌');
+});
+
+console.log('P2P');
+const p2pTeam = async (units, opt = {}) => {
+  const net = network(), disk = memDisk(), owner = await I.newKey(), hubKey = await I.newKey(), id = U.rid(16), host = P2P.hostOf(hubKey.pub);
+  await P2P.create({ Room, disk, id, pub: owner.pub, name: '방장', teamName: 'P2P팀' });
+  const open = () => P2P.serve({ Room, Peer: net.Peer, disk, team: { id, host }, key: hubKey, ...opt });
+  const t = { net, disk, id, host, hubKey, open, hub: await open() };
+  const person = (name, key, token) => { const u = new User({ host, WS: P2P.socket({ Peer: net.Peer }) }, { id, host, key, name, token }); u.ed = new Editor(); return u; };
+  const boss = t.boss = person('방장', owner); boss.WS = t.hub.Socket; boss.ed.loadAll(units); boss.first = units; await boss.start(); await until(() => boss.ready, '방장', 20000);
+  t.member = async (name, key, role = 'editor') => { const tok = (await boss.invite({ role })).token, u = person(name, key || await I.newKey(), tok); await u.start(); await until(() => u.ready, name + ' 들어옴', 20000); return u; };
+  t.person = person;
+  return t;
+};
+await test('P2P: 방장 브라우저가 연 방에 팀원이 이어져 함께 편집·커밋·병합·채팅하고, 방장이 다시 열어도 남음', async () => {
+  const units = project(); units['var:big'] = S({ id: 'big', name: '큰것', variableType: 'list', array: [{ data: '가😀'.repeat(60000) }] }); units.varOrder = S(['v1', 'big']);
+  const t = await p2pTeam(units, { limits: { journal: 3 } }), a = t.boss, b = await t.member('팀원'), c = await t.member('셋째');
+  await settled([a, b, c]); ok(t.net.conns.some(([, there]) => there.sent > 3), '큰 작품은 조각으로');
+  for (let i = 0; i < 6; i++) { add(a, 'o0', 'PA' + i); add(b, 'o1', 'PB' + i); await sleep(30); } await settled([a, b, c]);
+  await a.ask('commit', { br: 'main', m: '첫 커밋' }); await b.ask('branch', { name: '가지', from: 'main' }); await b.go('가지'); add(b, 'o2', 'PC'); await settled([b]);
+  await b.ask('commit', { br: '가지', m: '가지 커밋' }); await a.ask('merge', { from: '가지', to: 'main' }); await b.go('main'); await settled([a, b, c]); ok(count(c, 'o2', 'PC') === 1, '병합');
+  c.guest.say('P2P에서도 채팅'); await until(() => a.guest.chats.length === 1 && b.guest.chats.length === 1, '채팅');
+  const v = await t.member('보기', null, 'viewer'); add(v, 'o0', 'NO'); await until(() => v.denied.length, '보기 권한은 막힘'); await sleep(100); ok(count(a, 'o0', 'NO') === 0, '안 들어감');
+  const want = S(a.ed.u); v.stop(); c.stop();
+  t.hub.stop(); await a.stop(); await until(() => b.code === 4040, '방장이 없다고 알림', 20000);
+  t.hub = await t.open(); const a2 = t.person('방장', a.me.key); a2.WS = t.hub.Socket; a2.store = a.store; a2.ed.loadAll(JSON.parse(want)); await a2.start(); await until(() => a2.ready && b.ready, '다시 이어짐', 30000); await settled([a2, b], 20000);
+  ok(count(b, 'o2', 'PC') === 1 && count(b, 'o1', 'PB5') === 1 && b.guest.chats.length === 1 && [...a2.repo.commits.values()].some(x => x.m === '첫 커밋'), '작품·기록·채팅이 남음');
+  add(a2, 'o0', 'AFTER'); await settled([a2, b]); t.hub.stop();
+});
+await test('P2P: 초대 링크의 열쇠가 없는 가짜 방장과, 가운데서 말을 옮기는 사람은 참가자가 끊음', async () => {
+  const t = await p2pTeam(project()), join = async Peer => { const codes = [], sig = []; const ws = new (P2P.socket({ Peer }))('wss://' + t.host + '/t/' + t.id); ws.onmessage = e => sig.push(e.data); ws.onclose = e => codes.push(e.code); await until(() => codes.length || sig.length, '답', 5000); ws.close(); return { sig, codes }; };
+  const real = await join(t.net.Peer); ok(real.sig.length && JSON.parse(real.sig[0]).t === 'hi', '진짜 방장은 됨', real);
+  // 다른 열쇠를 가진 가짜 방장이 같은 이름을 씀
+  const other = network(), fake = await P2P.serve({ Room, Peer: other.Peer, disk: memDisk(t.disk.data), team: { id: t.id, host: t.host }, key: await I.newKey() }); await sleep(30);
+  const f = await join(other.Peer); ok(!f.sig.length && f.codes.length, '가짜 방장', f); fake.stop();
+  // 가운데서 옮기는 사람: 참가자와 진짜 방장을 따로 이어 글을 그대로 넘긴다
+  const mid = network(), relay = new mid.Peer(P2P.peerId(t.id)), tap = []; relay.on('connection', c => { const up = new t.net.Peer(); up.on('open', () => { const to = up.connect(P2P.peerId(t.id)); const held = []; c.on('data', d => (to.open ? to.send(d) : held.push(d))); to.on('open', () => { for (const d of held.splice(0)) to.send(d); }); to.on('data', d => { tap.push(d); c.send(d); }); to.on('close', () => c.close()); }); }); await sleep(30);
+  const m = await join(mid.Peer); ok(tap.length && !m.sig.length && m.codes.length, '가운데 사람', { m, n: tap.length });
+  // 아무것도 증명하지 않고 말부터 하는 방장
+  const rude = network(), p = new rude.Peer(P2P.peerId(t.id)); p.on('connection', c => c.on('data', () => c.send('m' + JSON.stringify({ t: 'hi', v: I.PROTOCOL, n: 'n' })))); await sleep(30);
+  const r = await join(rude.Peer); ok(!r.sig.length && r.codes.length, '증명 없는 방장', r);
+  const none = await join(network().Peer); ok(none.codes[0] === 4040, '방장이 없음', none);
+  t.hub.stop();
 });
 done();

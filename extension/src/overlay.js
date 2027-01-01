@@ -27,7 +27,39 @@
     const curs = new Map(); // sid → { c, at, el, sel }
     let mouse = null, lastSent = '', lastCur = null, lastAt = 0;
     // 손이 조금 떨린 것(6 안쪽)은 보내지 않는다
-    const still = (a, c) => !!a && !!c && a.sel === c.sel && a.x !== null && c.x !== null && Math.abs(a.x - c.x) < 6 && Math.abs(a.y - c.y) < 6;
+    const still = (a, c) => !!a && !!c && a.sel === c.sel && a.a === c.a && a.x !== null && c.x !== null && Math.abs(a.x - c.x) < 6 && Math.abs(a.y - c.y) < 6 && (!a.a || (Math.abs(a.ax - c.ax) < 4 && Math.abs(a.ay - c.ay) < 4));
+
+    // 엔트리는 확대·축소해도 블록 묶음의 자리는 그대로 두고 블록 크기만 바꾼다(묶음의 transform은 자리 ÷ 배율).
+    // 그래서 가까운 묶음이 있으면 "그 묶음의 첫 블록에서 블록 크기로 잰 만큼"(a, ax, ay)을 보내고, 빈 곳은 묶음 자리로 잰 값(x, y)을 보낸다.
+    // 서로 배율이 달라도 같은 블록 위에 보인다. x, y는 a를 모르는 옛 서버·확장을 위해서도 늘 보낸다
+    const NEAR = 60;
+    const zoom = b => (Number.isFinite(b.scale) && b.scale > 0 ? b.scale : 1);
+    const headCtm = v => { try { const g = v && v.view && v.view.svgGroup; return (g && g.getScreenCTM && g.getScreenCTM()) || null; } catch { return null; } };
+    // 이 화면의 점(px)에서 가장 가까운(NEAR 안쪽) 블록 묶음
+    function anchorAt(b, p) {
+      let best = null, far = NEAR, size = Infinity;
+      for (const t of b.code.getThreads()) {
+        const head = t.getFirstBlock && t.getFirstBlock(), g = head && head.view && head.view.svgGroup;
+        if (!g) continue;
+        const r = g.getBoundingClientRect();
+        if (!r.width) continue;
+        const d = Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom)), s = r.width * r.height;
+        if (d < far || (d === far && s < size)) { best = head; far = d; size = s; }
+      }
+      return best;
+    }
+    function pointOf(b, m, p, off) {
+      const s = zoom(b), c = { x: Math.round((p.x - m.e) / m.a * s - off[0]), y: Math.round((p.y - m.f) / m.d * s - off[1]) };
+      const head = anchorAt(b, p), h = headCtm(head);
+      if (h) Object.assign(c, { a: String(head.id), ax: Math.round((p.x - h.e) / h.a), ay: Math.round((p.y - h.f) / h.d) });
+      return c;
+    }
+    // 받은 값 → 이 화면의 점(px)
+    function screenOf(b, m, c, off) {
+      if (c.a) { const v = b.code.findById(c.a), h = headCtm(v); if (h) return [c.ax * h.a + h.e, c.ay * h.d + h.f]; }
+      const s = zoom(b);
+      return [(c.x + off[0]) / s * m.a + m.e, (c.y + off[1]) / s * m.d + m.f];
+    }
 
     const board = () => { try { const e = E(); if ((e.playground.getViewMode ? e.playground.getViewMode() : e.playground.viewMode_) !== 'code' || e.isTextMode) return null; const ws = e.getMainWS(); return ws && ws.board && ws.board.code ? ws.board : null; } catch { return null; } };
     const offset = b => { const o = b.code.object; return (o && get.adapter._offsets.get('obj:' + o.id)) || [0, 0]; };
@@ -50,7 +82,7 @@
         const m = ctm(b), r = b.svg.getBoundingClientRect(), off = offset(b);
         const inside = mouse && m && mouse.x >= r.left && mouse.x <= r.right && mouse.y >= r.top && mouse.y <= r.bottom;
         const sel = b.selectedBlockView && b.selectedBlockView.block ? String(b.selectedBlockView.block.id) : null;
-        c = { x: inside ? Math.round((mouse.x - m.e) / m.a - off[0]) : null, y: inside ? Math.round((mouse.y - m.f) / m.d - off[1]) : null, sel };
+        c = { ...(inside ? pointOf(b, m, mouse, off) : { x: null, y: null }), sel };
       }
       const s = JSON.stringify(c);
       if (s === lastSent || still(lastCur, c)) return;
@@ -82,7 +114,7 @@
           if (!x.el || x.name !== who.name) { if (x.el) x.el.remove(); if (x.sel) x.sel.remove(); x.name = who.name; x.el = el('cur'); x.el.append(arrow(who.color), tag(who.name, who.color)); x.sel = el('sel'); x.sel.style.borderColor = who.color; x.sel.append(tag(who.name, who.color)); }
           const show = g.pace !== 0 && x.c.x !== null && m && Date.now() - x.at < 120000; // 커서를 쉬는 날은 멈춘 커서를 남기지 않는다
           x.el.hidden = !show;
-          if (show) x.el.style.transform = `translate(${(x.c.x + off[0]) * m.a + m.e - r.left}px, ${(x.c.y + off[1]) * m.d + m.f - r.top}px)`;
+          if (show) { const [px, py] = screenOf(b, m, x.c, off); x.el.style.transform = `translate(${px - r.left}px, ${py - r.top}px)`; }
           place(x.sel, x.c.sel ? rectOf(b, x.c.sel) : null, r);
         }
         const pre = 'blk:code:' + b.code.object.id + '#', now = new Set();

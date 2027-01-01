@@ -15,12 +15,13 @@
     // hooks: onChange(what), onNote(kind, text), onDenied(keys, why), onConflict(keys), onCursor(sid, c), beforeLoad(units), 그리고 Client의 onApplyError·onSuspicious·onMixedForm
     constructor({ repo, me, adapter, hooks = {}, cid, log = () => {} }) {
       Object.assign(this, { repo, me, adapter, hooks, cid, log });
-      this.people = new Map(); this.roster = new Map(); this.br = null; this.client = null; this.link = null; this.early = []; this.pace = 1;
+      this.people = new Map(); this.roster = new Map(); this.br = null; this.client = null; this.link = null; this.early = []; this.pace = 1; this.chats = []; this.canChat = false;
       this.fought = new Map(); this.again = 0;
     }
     // link: { sid, mid, send(msg), ask(m, a) → Promise }
     async attach(link) {
-      this.link = link; this.sid = link.sid; this.mid = link.mid; this.pace = U.pace(link.pace); this.people.clear(); this.waiting = null; this.loading = this.stale = false; this.asked = null;
+      this.link = link; this.sid = link.sid; this.mid = link.mid; this.pace = U.pace(link.pace); this.canChat = !!link.chat; this.people.clear(); // 지난 채팅 글은 들어온 말 바로 뒤에 와서 이보다 먼저일 수 있으므로 지우지 않는다
+      this.waiting = null; this.loading = this.stale = false; this.asked = null;
       this.repo.fetcher = hs => link.ask('blobs', { hs });
       const got = await link.ask('sync');
       if (this.link !== link) return;
@@ -151,6 +152,14 @@
           this.hello();
           return;
         case 'recs': this.takeRecs(msg.list); this.refresh(); return;
+        case 'chat': {
+          if (msg.slow) { if (this.hooks.onNote) this.hooks.onNote('', '채팅을 너무 빨리 보냈어요. 잠시 뒤 다시 보내 주세요.'); return; }
+          const clean = c => (c && typeof c === 'object' ? { mid: U.short(c.mid, 40), at: Number.isFinite(c.at) ? c.at : 0, m: I.cleanName(c.m, '', 300) } : null);
+          const list = (Array.isArray(msg.list) ? msg.list.slice(-50) : [msg.one]).map(clean).filter(c => c && c.m);
+          this.chats = (Array.isArray(msg.list) ? list : [...this.chats, ...list]).slice(-100);
+          if (this.hooks.onChat) this.hooks.onChat(Array.isArray(msg.list) ? null : list[0] || null);
+          return;
+        }
         case 'pace': { // 서버가 오늘 한도를 아끼려고 커서를 덜 보내라고 함
           const k = U.pace(msg.k);
           if (k === 0 && this.pace !== 0 && this.hooks.onNote) this.hooks.onNote('', '오늘 서버의 무료 한도를 아끼려고 커서 표시를 쉬어요. 편집은 그대로 맞춰져요.');
@@ -167,6 +176,8 @@
           if (this.waiting && this.waiting.br === msg.br) { const w = this.waiting; this.waiting = null; w.no(new Error(U.short(msg.m, 300))); } else if (this.hooks.onNote) this.hooks.onNote('warn', U.short(msg.m, 300)); return;
       }
     }
+
+    say(text) { const m = I.cleanName(text, '', 300); if (m && this.link && this.canChat) this.link.send({ t: 'chat', m }); return !!m && !!this.link; }
 
     async onWelcome(msg) {
       if (msg.br === this.asked) this.asked = null;

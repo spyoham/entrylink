@@ -19,6 +19,9 @@
   .ttl { display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 800; }
   .x { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: #667; padding: 4px; }
   .st { display: flex; align-items: center; gap: 6px; color: #556; font-size: 12px; margin-top: 4px; }
+  .chat { height: 300px; overflow-y: auto; overflow-wrap: anywhere; }
+  .chat .msg { margin-bottom: 7px; font-size: 13px; line-height: 1.45; } .chat .when { margin-left: 6px; font-size: 11px; color: #889; }
+  .modes .mode { display: flex; gap: 7px; align-items: flex-start; margin-top: 6px; padding: 7px 9px; border: 1px solid #d5dbe8; border-radius: 8px; font-size: 12px; font-weight: 400; line-height: 1.5; cursor: pointer; } .modes .mode.on { border-color: #2e6ff2; background: #f1f5fe; } .modes .mode input { width: auto; margin: 3px 0 0; }
   .tabs { display: flex; gap: 2px; margin-top: 8px; }
   .tabs button { flex: 1; border: 0; background: none; padding: 7px 0; font-size: 13px; font-weight: 700; color: #667; cursor: pointer; border-radius: 6px; }
   .tabs button.on { background: #e8effd; color: #1d55c9; }
@@ -302,31 +305,59 @@
       if (me.level >= 2) out.push(el('h4', {}, 'PR 병합에 필요한 승인 수'), el('select', { onchange: e => app.setApprovals(+e.target.value).catch(x => toast(x.message, 'warn')) }, [0, 1, 2, 3].map(n => el('option', { value: n, selected: n === app.needApprovals() }, n ? n + '명' : '승인 없이도 병합'))), el('p', { class: 'note' }, '관리자는 승인 없이도 병합할 수 있어요.'));
       out.push(el('h4', {}, '이 컴퓨터'), el('div', { class: 'wrap' }, B('복구 링크 받기', async () => { await app.recovery(); toast('복구 링크를 파일로 받았어요. 남이 못 보는 곳에 두세요. 전에 받은 것은 이제 못 써요.', '', 8000); }), B('다른 기기 잇기', async () => copy(await app.deviceLink(), '링크를 복사했어요. 10분 안에 내 다른 기기의 엔트리링크에 붙여 넣으세요. 한 번만 쓸 수 있고, 남에게 주면 안 돼요.')), B('다른 기기 모두 끊기', async () => { if (await ask('다른 기기를 모두 끊을까요?', '이 브라우저만 남고, 내 다른 기기와 복구 링크로는 이 팀에 들어올 수 없게 돼요. 컴퓨터를 잃어버렸거나 링크가 샌 것 같을 때 쓰세요.', [{ label: '모두 끊기', kind: 'red' }, { label: '취소' }]) === 0) await app.dropDevices(); }), B('문제 기록 복사', () => copy(app.diagnostics(), '복사했어요.')), B('팀 작업 끝내기', () => app.leave(), 'red')),
         el('p', { class: 'note' }, (me.role === 'owner' ? '팀장 권한은 이 브라우저에만 있어요. 브라우저 기록을 지우면 사라지니 복구 링크를 꼭 받아 두세요. ' : '브라우저 기록을 지우면 이 팀에 다시 들어올 수 없으니, 필요하면 복구 링크를 받아 두세요. ') + '복구 링크와 기기 링크를 가진 사람은 이 팀에서 내가 돼요.'),
-        el('p', { class: 'note' }, '서버: ' + app.team.host),
+        el('p', { class: 'note' }, app.isP2P() ? (app.isHub() ? '통신: P2P — 이 브라우저가 팀의 중심이에요. 이 화면을 닫으면 팀원이 함께할 수 없어요.' : '통신: P2P — 팀장의 브라우저에 바로 이어져 있어요.') : '통신: 서버 — ' + app.team.host),
         me.role === 'owner' && el('div', { class: 'wrap' }, B('팀 지우기', async () => { const n = await prompt('팀을 지울까요?', `서버에 있는 작품·기록·팀원이 모두 지워지고 되살릴 수 없어요. 팀원 컴퓨터에 이미 받은 작품은 남아요.\n지우려면 팀 이름 '${app.team.name}'을(를) 적어 주세요.`, '', '지우기'); if (n !== null) await app.delTeam(n.trim()); }, 'red')));
       return out;
     }
     async function copy(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch { await prompt('복사해 주세요', 'Ctrl+C로 복사하세요.', text); } }
 
     function home() {
+      const mode = () => (form.mode === 'p2p' ? 'p2p' : 'server'), p2p = mode() === 'p2p';
       const teams = app.teams(), name = () => { const n = val('name', app.myName()); if (!n) throw new Error('내 이름을 먼저 적어 주세요.'); return n; };
       if (app.phase === 'busy') return [el('p', {}, app.busyText || '연결하는 중…'), app.cancel && B('그만두기', () => app.leave(), 'red')];
       return [
         el('label', {}, '내 이름'), input('name', { def: app.myName(), maxlength: 20, placeholder: '팀원에게 보일 이름' }),
         teams.length ? el('h4', {}, '내 팀') : null,
-        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), (t.old || t.why) && el('div', { class: 'sub' }, t.old ? '예전 판(v1)의 팀이에요. 작품을 꺼내 새 팀을 만들 수 있어요.' : t.why)), !t.old && B('들어가기', () => app.open(t.team.id, name()), 'main'), (t.old || t.been) && B('꺼내기', () => app.salvage(t.team.id), '', { title: '이 컴퓨터에 남은 작품을 화면에 꺼냅니다(서버 없이)' }), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 작품 사본과 내 열쇠를 지워요. 서버의 팀은 그대로 있지만, 다시 들어오려면 새 초대장이나 복구 링크가 필요해요.' + (t.owner ? '\n팀장 열쇠예요! 복구 링크가 없으면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
+        teams.map(t => el('div', { class: 'it row' }, el('div', { class: 'g' }, el('div', { class: 'nm' }, t.team.name), (t.old || t.why || t.p2p) && el('div', { class: 'sub' }, t.old ? '예전 판(v1)의 팀이에요. 작품을 꺼내 새 팀을 만들 수 있어요.' : t.why || (t.hub ? 'P2P · 내가 방장' : 'P2P · 팀장이 들어와 있어야 해요'))), !t.old && B('들어가기', () => app.open(t.team.id, name()), 'main'), (t.old || t.been) && B('꺼내기', () => app.salvage(t.team.id), '', { title: '이 컴퓨터에 남은 작품을 화면에 꺼냅니다(서버 없이)' }), B('잊기', async () => { if (await ask('이 팀을 잊을까요?', '이 브라우저에 있는 팀 작품 사본과 내 열쇠를 지워요. 서버의 팀은 그대로 있지만, 다시 들어오려면 새 초대장이나 복구 링크가 필요해요.' + (t.hub ? '\nP2P 팀의 방장이에요! 팀 작품과 기록이 이 브라우저에만 있어서, 잊으면 팀이 없어져요.' : t.owner ? '\n팀장 열쇠예요! 복구 링크가 없으면 이 팀을 관리할 수 없게 돼요.' : ''), [{ label: '지우기', kind: 'red' }, { label: '취소' }]) === 0) await app.forget(t.team.id); render(true); }, 'red'))),
         el('h4', {}, '초대받았어요'), input('inv', { area: true, placeholder: '초대 링크(또는 복구 링크)를 붙여 넣으세요' }), B('팀에 들어가기', () => app.join(val('inv'), name()).then(() => { form.inv = ''; }), 'main wide'),
-        el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }), el('div', { style: 'margin-top:6px' }, input('where', { class: 'secret', autocomplete: 'off', spellcheck: 'false', placeholder: '만들기 주소 (https://…workers.dev/#…)' })), B('지금 작품으로 팀 만들기', async () => { await app.createTeam(val('team'), name(), val('where')); form.where = form.team = ''; }, 'wide'),
-        el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 만들기 주소의 서버(Cloudflare)에 저장돼요. 만들기 주소는 서버를 만든 사람이 갖고 있어요. 서버가 아직 없으면 ', HOME ? el('a', { href: HOME + 'setup.html', target: '_blank', rel: 'noopener' }, '여기서 무료로 만들 수 있어요') : '브라우저 주소창 오른쪽의 퍼즐 조각 → 엔트리링크 → 서버 만들기에서 무료로 만들 수 있어요', '.'),
+        el('h4', {}, '새 팀 만들기'), input('team', { maxlength: 30, placeholder: '팀 이름' }),
+        el('div', { class: 'modes' }, [['server', '내 서버 (안전)', '팀원끼리도, 팀장에게도 IP가 알려지지 않아요. 서버를 한 번 만들어야 해요.'], ['p2p', 'P2P 직접 연결', '서버가 필요 없지만 팀장과 팀원이 서로의 IP를 알 수 있고, 팀장이 들어와 있어야 해요.']].map(([k, t, d]) =>
+          el('label', { class: 'mode' + (mode() === k ? ' on' : '') }, el('input', { type: 'radio', name: 'mode', 'data-mode': k, checked: mode() === k, onchange: () => { form.mode = k; render(true); } }), el('span', {}, el('b', {}, t), el('br'), d)))),
+        !p2p && el('div', { style: 'margin-top:6px' }, input('where', { class: 'secret', autocomplete: 'off', spellcheck: 'false', placeholder: '만들기 주소 (https://…workers.dev/#…)' })),
+        B('지금 작품으로 팀 만들기', async () => { if (await app.createTeam(val('team'), name(), val('where'), mode()) !== false) form.where = form.team = ''; }, 'wide'),
+        p2p && el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 이 브라우저에 저장되고, 팀원은 내 브라우저에 바로 이어져요. 서로 찾는 데에만 PeerJS 공개 서버를 써요.'),
+        !p2p && el('p', { class: 'note' }, '지금 열린 작품이 팀 작품의 시작이 돼요. 작품은 만들기 주소의 서버(Cloudflare)에 저장돼요. 만들기 주소는 서버를 만든 사람이 갖고 있어요. 서버가 아직 없으면 ', HOME ? el('a', { href: HOME + 'setup.html', target: '_blank', rel: 'noopener' }, '여기서 무료로 만들 수 있어요') : '브라우저 주소창 오른쪽의 퍼즐 조각 → 엔트리링크 → 서버 만들기에서 무료로 만들 수 있어요', '.'),
       ];
     }
+    // ── 채팅 ──
+    let chatBox = null;
+    const chatLines = () => (app.chats().length ? app.chats().map(c => el('div', { class: 'msg' }, who(c.mid), el('span', { class: 'when' }, ago(c.at)), el('div', {}, c.m))) : [el('p', { class: 'note' }, '아직 나눈 말이 없어요.')]);
+    const seeingChat = () => !panel.hidden && tab === 'chat' && app.phase === 'team' && !document.hidden;
+    function paintChat() {
+      if (!chatBox || !chatBox.isConnected) return;
+      const down = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 40;
+      fill(chatBox, ...chatLines());
+      if (down) chatBox.scrollTop = chatBox.scrollHeight;
+    }
+    function chatTab() {
+      if (!app.canChat()) return el('p', { class: 'note' }, '이 팀의 서버가 옛 판이라 채팅을 쓸 수 없어요. 서버를 올린 사람이 새 판으로 바꾸면 쓸 수 있어요.');
+      chatBox = el('div', { class: 'chat' }, chatLines());
+      const send = () => { const t = val('say'); if (!t || !app.say(t)) return; form.say = ''; box.value = ''; };
+      const box = input('say', { maxlength: 300, placeholder: '메시지를 쓰고 Enter', autocomplete: 'off', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) send(); } });
+      setTimeout(() => { if (chatBox) chatBox.scrollTop = chatBox.scrollHeight; });
+      return [chatBox, el('div', { class: 'row', style: 'margin-top:8px' }, el('div', { class: 'g' }, box), B('보내기', send, 'main'))];
+    }
+    // 새 글이 옴: 글을 치는 중이어도 목록만 바꾼다
+    function chat() { if (seeingChat()) { app.unread = 0; paintChat(); } else render(); }
+
     const CONN = { search: ['warn', '서버에 잇는 중…'], on: ['on', '연결됨'], retry: ['warn', '끊김 · 다시 잇는 중. 고친 것은 이 화면에 있고, 이어지면 보내요'], refused: ['bad', ''], off: ['', ''] };
     const body = f => { try { return f(); } catch (e) { return el('p', { class: 'note' }, '이 화면을 그리지 못했어요: ' + e.message); } }; // 한 탭이 안 그려져도 다른 탭은 쓸 수 있게
     function render(force) {
       const on = app.phase === 'team', st = app.status(), c = CONN[st.state] || ['', ''];
       dot.className = 'dot ' + (on ? (st.paused ? 'bad' : c[0]) : app.phase === 'busy' ? 'warn' : '');
       const n = on ? new Set([...app.guest.people.values()].map(p => p.mid)).size : 0;
-      fabT.textContent = on ? `${app.team.name} · ${app.guest.br || '…'} · ${n}명` : '엔트리링크';
+      if (seeingChat()) app.unread = 0;
+      fabT.textContent = on ? `${app.team.name} · ${app.guest.br || '…'} · ${n}명${app.unread ? ` · 새 글 ${app.unread}` : ''}` : '엔트리링크';
       if (panel.hidden) return;
       const act = sh.activeElement;
       if (!force && act && panel.contains(act) && /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName)) return; // 글자를 치는 중에는 다시 그리지 않는다
@@ -334,16 +365,16 @@
       panel.className = 'panel' + (on ? '' : ' home');
       const close = el('button', { class: 'x', onclick: () => { panel.hidden = true; } }, '×');
       if (!on) { fill(panel, el('div', { class: 'head' }, el('div', { class: 'ttl' }, '엔트리링크', close), el('div', { class: 'st' }, '여럿이 한 작품을 함께 만들기')), el('div', { class: 'body' }, home())); return; }
-      const tabs = { team: ['사람', teamTab], log: ['기록', logTab], br: ['브랜치', branchTab], pr: ['PR', prTab], set: ['관리', setTab] };
+      const tabs = { team: ['사람', teamTab], chat: ['채팅', chatTab], log: ['기록', logTab], br: ['브랜치', branchTab], pr: ['PR', prTab], set: ['관리', setTab] };
       const open = app.prs().filter(p => p.state === 'open').length;
       const line = st.paused ? '멈춤: ' + st.paused : st.state === 'retry' && I.WHY[st.detail] ? I.WHY[st.detail].m : c[1];
       fill(panel, 
         el('div', { class: 'head' }, el('div', { class: 'ttl' }, `${app.team.name} / ${app.guest.br || ''}`, close), el('div', { class: 'st' }, el('span', { class: dot.className }), line, st.waiting ? ` · 받은 변경 ${st.waiting}개 대기` : '', st.sending ? ' · 보내는 중' : ''),
-          el('div', { class: 'tabs' }, Object.entries(tabs).map(([k, [t]]) => el('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(true); } }, k === 'pr' && open ? `${t} ${open}` : t)))),
+          el('div', { class: 'tabs' }, Object.entries(tabs).map(([k, [t]]) => el('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(true); } }, k === 'pr' && open ? `${t} ${open}` : k === 'chat' && app.unread ? `${t} ${app.unread}` : t)))),
         el('div', { class: 'body' }, app.guest.client ? body(tabs[tab][1]) : el('p', { class: 'note' }, app.busyText || '작품을 받는 중…')));
       panel.querySelector('.body').scrollTop = top;
     }
-    return { render, toast, ask, prompt, open: t => { panel.hidden = false; if (t) tab = t; render(true); }, isOwn: n => n === host || host.contains(n) || n?.id === 'entrylink-overlay', set: (k, v) => { form[k] = v; }, _root: sh, modalOpen: () => !!modal };
+    return { render, toast, ask, prompt, chat, seeingChat, open: t => { panel.hidden = false; if (t) tab = t; render(true); }, isOwn: n => n === host || host.contains(n) || n?.id === 'entrylink-overlay', set: (k, v) => { form[k] = v; }, _root: sh, modalOpen: () => !!modal };
   }
   root.EtUi = { create, ago };
 })(typeof self !== 'undefined' ? self : this);

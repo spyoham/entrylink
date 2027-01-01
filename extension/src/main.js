@@ -3,8 +3,8 @@
   'use strict';
   if (root.__entrylinkLoaded) return;
   root.__entrylinkLoaded = true;
-  const { ErcSync: Sync, ErcEntry, ErcMerge: M, EtUtil: U, EtIdent: I, EtMerge: M3, EtRepo: R, EtGuest: G, EtNet: N, EtText: T, EtOverlay, EtUi } = root;
-  const VERSION = '2.2';
+  const { ErcSync: Sync, ErcEntry, ErcMerge: M, EtUtil: U, EtIdent: I, EtMerge: M3, EtRepo: R, EtGuest: G, EtNet: N, EtText: T, EtOverlay, EtUi, EtP2P: P2P } = root;
+  const VERSION = '2.3';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // 안 될 때 "문제 기록 복사"로 붙여 넣을 수 있게 최근 기록을 모아 둔다(작품 내용은 넣지 않음)
@@ -51,10 +51,12 @@
     entries = list;
   }
   const saveEntry = e => book.put('t3:' + e.team.id, e);
+  const hubDb = id => 'entrylink-hub-' + id; // P2P 팀의 방장이 팀을 담아 두는 곳
+  const dropDb = name => new Promise((ok, no) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = ok; r.onerror = () => no(r.error); r.onblocked = () => no(new Error('다른 탭에서 이 팀을 쓰고 있어 저장소를 지우지 못했어요.')); });
   const entryOf = id => entries.find(x => x.team.id === id);
   const dbOf = e => (e.old ? 'entrylink-' : 'entrylink3-') + e.team.id;
   app.refreshTeams = () => readBook().then(() => render()).catch(e => log('팀 목록', e));
-  app.teams = () => entries.map(e => ({ team: e.team, old: !!e.old, owner: !!e.me.owner, been: e.me.ok !== undefined, why: e.me.ok === false && I.WHY[e.me.why] ? I.WHY[e.me.why].m : '' }));
+  app.teams = () => entries.map(e => ({ team: e.team, p2p: !!e.team.host && P2P.isP2P(e.team.host), hub: !!e.hub, old: !!e.old, owner: !!e.me.owner, been: e.me.ok !== undefined, why: e.me.ok === false && I.WHY[e.me.why] ? I.WHY[e.me.why].m : '' }));
 
   // 같은 팀을 탭 두 개에서 열면 이 컴퓨터의 사본을 둘이 고쳐 서로의 작업을 지운다. 한 탭만 연다
   function holdTeam(id, ms) {
@@ -90,16 +92,25 @@
     if (sum > 48e6) throw new Error(`작품이 너무 커서(${Math.ceil(sum / 1e4)}만 자) 팀 작품으로 쓸 수 없어요.`);
     return out;
   }
-  app.createTeam = async (name, my, where) => {
+  // mode: 'server' 내 서버(Cloudflare), 'p2p' 서버 없이 내 브라우저가 팀의 중심
+  app.createTeam = async (name, my, where, mode) => {
     needEditor();
     if (!name) throw new Error('팀 이름을 적어 주세요.');
-    const srv = I.readCreate(where);
-    if (!srv) throw new Error("만들기 주소가 맞지 않아요. 서버를 만들 때 나온 'https://…workers.dev/#…' 줄을 그대로 붙여 넣어 주세요.");
+    const p2p = mode === 'p2p', srv = p2p ? null : I.readCreate(where);
+    if (!p2p && !srv) throw new Error("만들기 주소가 맞지 않아요. 서버를 만들 때 나온 'https://…workers.dev/#…' 줄을 그대로 붙여 넣어 주세요.");
     const units = await screenUnits(), out = fitTeam(units);
     if (out.length && await ui.ask('엔트리 밖의 주소를 뺄까요?', `${out.slice(0, 5).join(', ')}${out.length > 5 ? ` 등 ${out.length}곳` : ''}에 엔트리 밖의 주소로 된 그림·소리·모델이 있어요. 그대로 두면 작품을 여는 팀원의 인터넷 주소(IP)가 그곳에 알려져서 팀 작품에는 넣을 수 없어요.\n빼고 만들거나, 파일을 내려받아 엔트리에 올린 뒤 다시 만들어 주세요.`, [{ label: '빼고 만들기', kind: 'main' }, { label: '취소' }]) !== 0) return;
+    if (p2p && await ui.ask('P2P로 팀을 만들까요?', '서버 없이 내 브라우저가 팀의 중심이 돼요.\n· 초대 링크를 받은 사람은 내 인터넷 주소(IP)를 알아낼 수 있고(팀에서 내보낸 뒤에도), 나도 팀원의 IP를 알 수 있어요. 팀원끼리는 알 수 없어요.\n· 내가 이 팀에 들어와 있을 때만 팀원이 함께할 수 있어요.\n· 팀 작품은 이 브라우저에 저장돼요. 브라우저의 사이트 데이터를 지우면 사라져요.', [{ label: 'P2P로 만들기', kind: 'main' }, { label: '취소' }]) !== 0) return false;
     await openBook();
-    const key = await I.newKey(), id = await N.create(srv, { pub: key.pub, name: my, team: name });
-    const e = { team: { id, host: srv.host, name: I.cleanName(name, '팀', 30) }, me: { key, mid: null, name: my, owner: true }, links: {} };
+    const key = await I.newKey(), hub = p2p ? await I.newKey() : null;
+    let id, host;
+    if (p2p) {
+      id = U.rid(16); host = P2P.hostOf(hub.pub);
+      const disk = new P2P.IdbDisk(hubDb(id));
+      await P2P.create({ Room: root.EtRoom.Room, disk, id, pub: key.pub, name: my, teamName: name });
+      disk.close();
+    } else { host = srv.host; id = await N.create(srv, { pub: key.pub, name: my, team: name }); }
+    const e = { team: { id, host, name: I.cleanName(name, '팀', 30) }, me: { key, mid: null, name: my, owner: true }, links: {}, ...(hub ? { hub } : {}) };
     entries.push(e); await saveEntry(e); setName(my);
     await start(e, { units });
   };
@@ -113,8 +124,9 @@
     if (e && e.me.ok) ui.toast('이미 이 팀에 들어와 있어서 지금 권한 그대로 들어가요. 이 링크는 쓰지 않았어요.', '', 9000);
     else {
       if (!e) {
+        const p2p = P2P.isP2P(v.team.host);
         const body = v.device ? `'${v.team.name}' 팀에 다른 기기의 나와 같은 사람으로 들어가요. 내가 만든 링크일 때만 쓰세요.` : '아는 사람이 보낸 초대장일 때만 들어가세요.';
-        if (await ui.ask(v.device ? '이 기기를 이을까요?' : `'${v.team.name}' 팀에 들어갈까요?`, `${body}\n\n서버: ${v.team.host}\n팀 작품과 내가 적은 이름은 이 서버에 저장되고, 서버를 올린 사람은 그것과 내 인터넷 주소(IP)를 알 수 있어요. 팀원끼리는 서로의 주소를 알 수 없어요.`, [{ label: '들어가기', kind: 'main' }, { label: '취소' }]) !== 0) return;
+        if (await ui.ask(v.device ? '이 기기를 이을까요?' : `'${v.team.name}' 팀에 들어갈까요?`, p2p ? `${body}\n\n이 팀은 P2P 방식이에요. 서버 없이 팀장의 브라우저에 바로 이어져서, 팀장이 내 인터넷 주소(IP)를 알 수 있고 나도 팀장의 IP를 알 수 있어요(다른 팀원은 알 수 없어요). 팀장이 들어와 있을 때만 함께할 수 있어요.` : `${body}\n\n서버: ${v.team.host}\n팀 작품과 내가 적은 이름은 이 서버에 저장되고, 서버를 올린 사람은 그것과 내 인터넷 주소(IP)를 알 수 있어요. 팀원끼리는 서로의 주소를 알 수 없어요.`, [{ label: '들어가기', kind: 'main' }, { label: '취소' }]) !== 0) return;
         e = { team: v.team, me: { key: await I.newKey(), mid: null, name: my }, links: {} };
         entries.push(e);
       }
@@ -169,6 +181,7 @@
       busy('팀 저장소를 여는 중…');
       release = await holdTeam(e.team.id, opts.again ? 8000 : 1500); // 새로고침 직후에는 앞 페이지가 닫히기를 잠깐 기다린다
       repo = await new R.Repo(new R.IdbStore(dbOf(e)), { log }).open();
+      if (e.hub && P2P.isP2P(e.team.host)) app.hub = await P2P.serve({ Room: root.EtRoom.Room, Peer: root.Peer, disk: new P2P.IdbDisk(hubDb(e.team.id)), team: e.team, key: e.hub, log, onErase: async () => { indexedDB.deleteDatabase(hubDb(e.team.id)); } });
     } catch (x) { if (release) release(); release = null; Object.assign(app, { phase: 'home', busyText: '' }); render(true); throw x; } finally { app.starting = false; }
     app.cancel = true;
     repo.onStoreError = () => { if (!app.warned) { app.warned = true; ui.toast('브라우저 저장 공간에 쓰지 못했어요. 팀 작품은 서버에 있지만, 못 보낸 내 작업은 이 컴퓨터에 남지 않을 수 있어요. 디스크 공간을 확인해 주세요.', 'warn', 12000); } };
@@ -179,6 +192,7 @@
     const g = app.guest = new G.Guest({ repo, me: e.me, adapter, cid, log, hooks });
     const net = app.net = new N.Net({
       team: e.team, me: e.me, cid, log,
+      WS: app.hub ? app.hub.Socket : P2P.isP2P(e.team.host) ? P2P.socket({ Peer: root.Peer, log }) : undefined,
       hooks: {
         onUp: link => { up(e, g, link, opts).catch(x => failed(net, g, link, x)); },
         onDown: () => { g.detach(); soon(); },
@@ -188,7 +202,7 @@
           app.conn = { state: s, detail: d };
           if (s === 'refused') { refused(e, d).catch(x => log('나가기', x)); return; }
           if (s === 'retry' && (d === 4013 || d === 4014) && app.phase === 'team' && Date.now() - (app.warnAt || 0) > 6e5) { app.warnAt = Date.now(); ui.toast(I.WHY[d].m, 'warn', 15000); }
-          if (app.phase === 'busy') busy({ search: '서버에 잇는 중…', on: '팀 작품을 받는 중…', retry: I.WHY[d] ? I.WHY[d].m : '서버에 닿지 못했어요. 인터넷을 확인해 주세요. 계속 다시 해 보고 있어요.' }[s]);
+          if (app.phase === 'busy') busy({ search: P2P.isP2P(e.team.host) ? '팀장에게 잇는 중…' : '서버에 잇는 중…', on: '팀 작품을 받는 중…', retry: I.WHY[d] ? I.WHY[d].m : P2P.isP2P(e.team.host) ? '팀장에게 닿지 못했어요. 팀장이 들어와 있는지 확인해 주세요. 계속 다시 해 봐요.' : '서버에 닿지 못했어요. 인터넷을 확인해 주세요. 계속 다시 해 보고 있어요.' }[s]);
           soon();
         },
       },
@@ -299,6 +313,10 @@
     },
     onChange: what => { if (what === 'people' || what === 'recs') lastWhere = what === 'people' ? lastWhere : ''; soon(); },
     onCursor: (sid, c) => overlay.onCursor(sid, c),
+    onChat: one => { // one: 방금 온 글(들어올 때 받는 지난 글은 null)
+      if (one && one.mid !== app.me.mid && !ui.seeingChat()) { app.unread++; ui.toast(`${app.person(one.mid).name}: ${one.m}`, '', 4000); }
+      ui.chat();
+    },
     onNote: (kind, m) => ui.toast(m, kind, 9000),
     onDenied: d => {
       const k = Object.keys(d)[0], why = d[k], lock = why === 'lock' && app.locks().find(l => l.target.includes(k.slice(k.indexOf(':') + 1)));
@@ -358,9 +376,10 @@
       if (app.guest) app.guest.stash('팀에서 나갈 때 아직 못 보냄');
     } catch (e) { log('마지막 보내기', e); }
     n.stop();
+    if (app.hub) { app.hub.stop(); app.hub = null; }
     const repo = app.repo, free = release;
     release = null;
-    Object.assign(app, { phase: 'home', guest: null, cancel: false, conn: null, busyText: '' });
+    Object.assign(app, { unread: 0, phase: 'home', guest: null, cancel: false, conn: null, busyText: '' });
     pauseReason = null; clearTimeout(extT); overlay.clear(); overlay.banner(null);
     adapter.releaseSavedForm();
     render(true);
@@ -374,7 +393,8 @@
     const free = await holdTeam(id, 1500);
     try {
       await book.put((e.old ? 't:' : 't3:') + id, null); entries = entries.filter(x => x !== e);
-      await new Promise((ok, no) => { const r = indexedDB.deleteDatabase(dbOf(e)); r.onsuccess = ok; r.onerror = () => no(r.error); r.onblocked = () => no(new Error('다른 탭에서 이 팀을 쓰고 있어 저장소를 지우지 못했어요.')); });
+      await dropDb(dbOf(e));
+      if (e.hub) await dropDb(hubDb(id)); // P2P 팀의 방장: 팀 자체가 지워진다
     } finally { free(); }
   };
   app.go = async br => {
@@ -430,6 +450,12 @@
 
   // ── 화면(ui.js)이 쓰는 것 ──
   app.status = () => { const c = client(), s = c ? c.status() : {}; return { state: app.conn ? app.conn.state : 'off', detail: app.conn && app.conn.detail, sending: s.sending, waiting: s.waiting, paused: pauseReason ? { external: '다른 작품이 열림', applyError: '반영 실패', suspicious: '한꺼번에 지워짐', mixed: '플러그인 블록' }[pauseReason] : null }; };
+  app.unread = 0;
+  app.isP2P = () => !!app.team && !!app.team.host && P2P.isP2P(app.team.host);
+  app.isHub = () => !!app.hub;
+  app.chats = () => (app.guest ? app.guest.chats : []);
+  app.canChat = () => !!app.guest && app.guest.canChat;
+  app.say = text => !!app.guest && app.guest.say(text);
   app.person = mid => { const m = app.guest && app.guest.roster.get(mid); return { name: m ? m.name : mid === 'auto' ? '자동' : '나간 사람', color: (m && m.color) || '#667' }; };
   app.locks = () => { const g = app.guest; if (!g || !g.br) return []; const pre = 'l/' + g.br + '/', o = []; for (const [k, r] of app.repo.recs) if (r.d && k.startsWith(pre) && I.LOCK.test(k.slice(pre.length))) o.push({ ...r.d, target: k.slice(pre.length) }); return o; };
   const liveUnits = () => app.repo.lives.get(app.guest.br)?.units || new Map();
@@ -508,6 +534,7 @@
     try { adapter.stopRunning(); const c = client(); if (c) c.flush(); if (app.guest) app.guest.stash('창이 닫힐 때 아직 못 보냄'); } catch { /* 닫히는 중 */ }
     repo.saveNow();
     app.net.stop();
+    if (app.hub) app.hub.stop(true);
     if (app.phase === 'team') { let objs = []; try { objs = JSON.parse(client().server.get('objOrder') || '[]'); } catch { /* 빈 목록 */ } try { sessionStorage.setItem(BACK, JSON.stringify({ code: app.team.id, cid: app.guest.br, at: Date.now(), objs })); } catch { /* 다시 누르면 됨 */ } }
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (app.repo && app.net) app.repo.flush().catch(() => {}); } else if (app.phase === 'home') app.refreshTeams(); else if (app.net) app.net.poke(); });

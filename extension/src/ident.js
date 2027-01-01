@@ -85,6 +85,7 @@
     4013: { wait: 60000, m: '서버가 저장하지 못했어요(하루 무료 한도나 저장 공간이 찼을 수 있어요). 고친 것은 이 화면에 있고, 다시 이어지면 보내요.' },
     4014: { wait: 600000, m: '오늘 이 팀에서 쓸 수 있는 서버 한도를 다 썼어요. 오전 9시가 지나면 다시 이어져요. 고친 것은 이 화면에 있으니 엔트리에도 저장해 두세요.' },
     4029: { wait: 15000, m: '서버가 잠시 쉬어 달라고 했어요. 곧 다시 이어요.' },
+    4040: { wait: 10000, m: '팀장이 아직 이 팀에 들어와 있지 않아요. P2P 팀은 팀장이 들어와 있어야 해요. 들어오면 저절로 이어져요.' },
   };
   return { PROTOCOL, LEVEL, NOBODY, newKey, sign, verify, authText, newToken, tokenHash, PUB, TEAM, TOKEN, MID, BR, LOCK, REASON, cleanName, COLORS, roster, HOST, wsUrl, webUrl, readCreate, invite, readInvite, teamOk, WHY };
 });
