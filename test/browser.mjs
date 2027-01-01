@@ -16,10 +16,21 @@ export const until = async (f, ms = 20000) => { const t = Date.now(); let v, e; 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'entrylink-'));
 const users = [];
 export const frames = []; // 브라우저가 서버와 주고받은 말 모두: [이름, 'in' | 'out', 글]
+// 확장의 안을 들여다보게 한 사본(src/main.js 끝의 '(시험 자리)'를 바꾼다). 그 자리가 없는 옛 판은 localStorage의 값을 보던 판이라 그것도 적어 준다
+const copies = new Map();
+function hooked(from) {
+  if (copies.has(from)) return copies.get(from);
+  const to = path.join(tmp, 'ext' + copies.size), main = path.join(to, 'src/main.js');
+  fs.cpSync(from, to, { recursive: true });
+  fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('// (시험 자리)', 'root.__entrylink = { app, adapter, overlay, ui, version: VERSION };'));
+  copies.set(from, to);
+  return to;
+}
 // opts: ext 다른 확장 폴더, dir 다시 쓸 브라우저 폴더
-export async function user(name, { ext = EXT, dir = path.join(tmp, 'u' + users.length) } = {}) {
+export async function user(name, { ext: from = EXT, dir = path.join(tmp, 'u' + users.length) } = {}) {
+  const ext = hooked(from);
   const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: !process.argv.includes('--show'), viewport: { width: 1400, height: 860 }, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--disable-features=LocalNetworkAccessChecks'] }); // 마지막 것은 사이트가 이 컴퓨터의 서버에 붙어도 되냐는 물음을 끔(진짜 서버에서는 안 물음)
-  await ctx.addInitScript(() => { try { localStorage.setItem('entrylink-test', '1'); } catch { /* 다른 창 */ } }); // 확장의 안을 들여다보게(src/main.js 끝)
+  await ctx.addInitScript(() => { try { localStorage.setItem('entrylink-test', '1'); } catch { /* 다른 창 */ } }); // 옛 판(e2e_upgrade)은 이 값을 보고 안을 내놓는다
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://playentry.org' });
   const u = { name, ctx, dir, page: ctx.pages()[0] || await ctx.newPage(), errs: [] };
   u.page.on('websocket', w => { if (!w.url().includes('/t/')) return; w.on('framesent', f => frames.push([name, 'out', String(f.payload)])); w.on('framereceived', f => frames.push([name, 'in', String(f.payload)])); });

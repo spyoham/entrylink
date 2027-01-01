@@ -55,7 +55,7 @@
         this.ready = true; this.pinged = 0;
         this.pingT = setInterval(() => this.ping(), this.time.ping);
         this.state('on');
-        this.hooks.onUp({ sid: U.short(m.sid, 40), mid: U.short(m.mid, 40), name: I.cleanName(m.team, '팀', 30), send: x => { if (this.ws === ws) ws.send(JSON.stringify(x)); }, ask: (w, a) => (this.ws === ws ? this.ask(w, a) : Promise.reject(lost('팀과 연결되어 있지 않아요.'))) });
+        this.hooks.onUp({ sid: U.short(m.sid, 40), mid: U.short(m.mid, 40), name: I.cleanName(m.team, '팀', 30), pace: U.pace(m.pace), send: x => { if (this.ws === ws) ws.send(JSON.stringify(x)); }, ask: (w, a) => (this.ws === ws ? this.ask(w, a) : Promise.reject(lost('팀과 연결되어 있지 않아요.'))) });
       }
     }
     take(m) {
@@ -97,7 +97,8 @@
       this.later(code);
     }
     later(code) {
-      const why = I.WHY[code], wait = why && why.wait ? why.wait : Math.min(this.time.most, this.time.retry * 2 ** this.n++);
+      // 여덟 번 넘게 안 되면(서버가 하루 한도를 다 쓴 날 따위) 네 배까지 늘린다. 이 화면을 다시 보면 바로 해 본다(poke)
+      const why = I.WHY[code], most = this.time.most * (this.n > 8 ? 4 : 1), wait = why && why.wait ? why.wait : Math.min(most, this.time.retry * 2 ** this.n++);
       this.state('retry', code);
       clearTimeout(this.again);
       this.again = setTimeout(() => this.connect(), wait * (0.6 + Math.random() * 0.4)); // 모두가 한꺼번에 다시 붙지 않게

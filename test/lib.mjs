@@ -57,7 +57,7 @@ export class Server {
           if (this.readyState !== 0) return;
           if (server.down || !m || m[1] !== server.host) { this.shut(1006); return; }
           const t = server.team(m[2]), room = server.room(t);
-          if (!room.admit(this.ip || 'ip')) { this.shut(1006); return; }
+          if (room.admit(this.ip || 'ip') !== true) { this.shut(1006); return; }
           const c = this.conn = {
             att: null, gone: false, t0: Date.now(),
             setAtt: o => { const s = JSON.stringify(o); if (s.length * 3 > 16000) throw new Error('붙임표가 너무 큼'); c.att = JSON.parse(s); },
@@ -67,7 +67,7 @@ export class Server {
             seen: () => (this.deaf ? c.t0 : Date.now()) + (this.deaf ? 0 : server.skew),
           };
           this.t = t; t.socks.add(c); this.readyState = 1;
-          room.open(c, server.host);
+          room.open(c, server.host, this.ip);
         }, 1);
       }
       send(s) {

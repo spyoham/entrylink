@@ -11,12 +11,15 @@ import { Meter } from './meter.js';
 // old 지나간 값, mem 최근에 읽은 조각, held 작업본 하나가 들고 있는 글, heavy 편집 하나가 다루는 글이 이보다 많으면 조금씩 나눠 확인한다, bulk 한꺼번에 이보다 많이 바뀌면 글을 돌리지 않고 다시 받게 한다 (모두 글자 수)
 // rows·q·t·r 무료 계정의 하루 한도: 쓴 줄, 요청, 깨어 있는 시간(초, 13,000GB-s ÷ 0.128GB), 읽은 줄(2026-12-17 Cloudflare 문서)
 // share 서버에 팀이 둘 이상일 때 한 팀이 하루 한도의 얼마까지 쓸 수 있는가, one 한 사람이 보내는 말은 하루 한도의 얼마까지
-export const LIMITS = { members: 100, conns: 200, project: 40e6, unit: R.UNIT, units: 8000, team: 400e6, commits: 20000, entries: 1e6, recs: 3e6, rows: 100000, q: 100000, t: 101562, r: 5e6, share: 0.6, one: 0.25, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 1.5e6, msg: 12e6 };
+// journal 일지가 이만큼 쌓이면 작업본째 저장하고 비운다
+export const LIMITS = { members: 100, conns: 200, project: 40e6, unit: R.UNIT, units: 8000, team: 400e6, commits: 20000, entries: 1e6, recs: 3e6, rows: 100000, q: 100000, t: 101562, r: 5e6, share: 0.6, one: 0.1, journal: 400, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 1.5e6, msg: 12e6 };
 // [1초에 몇 번, 몰아서 몇 번까지]
-const RATE = { all: [60, 600], cur: [12, 40], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+const RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+// 본인 확인에 실패한 주소: 10분 동안 벌점이 STRIKES를 넘으면 그 주소를 받지 않는다. 학교처럼 여럿이 한 주소를 쓰는 곳에서 못 쓰는 초대장을 돌려도 닿지 않는 크기
+const STRIKES = 100, STRIKE_MS = 600000;
 const LIGHT = new Set(['commits', 'blobs', 'up', 'lock']);
 // 이만큼 보낼 때마다 받았다는 답을 듣는다. 답을 못 들은 글이 모두 합쳐 AIR를 넘으면 새로 읽어 주지 않고, 한 연결이 AIR를 넘거나 모두 합쳐 AIR_ALL을 넘으면 끊는다
-const BULKY = 5e4, AIR = 12e6, AIR_ALL = 36e6, AIR_MS = 90000;
+const BULKY = 2e5, AIR = 12e6, AIR_ALL = 36e6, AIR_MS = 90000;
 // 모두가 한꺼번에 많이 고쳐 떠 있는 글이 SLOW를 넘으면, 제 몫(SLOW ÷ 사람 수)보다 밀린 사람에게는 변경을 더 보내지 않다가 밀린 것이 다 가면 바뀐 조각만 다시 받게 한다(끊지 않는다)
 const SLOW = 6e6;
 const INN = 24e6; // 받아서 아직 처리하지 못한 글은 모두 합쳐 이만큼까지
@@ -29,8 +32,8 @@ export class Room {
   // only(): 이 서버에 팀이 이 팀뿐인가
   constructor({ team, store, conns, erase, only = async () => false, limits = {}, now = Date.now, log = () => {}, luck }) {
     Object.assign(this, { team, store, conns, now, log, only, onErase: erase, limits: { ...LIMITS, ...limits } });
-    const { q, t, r, rows: w } = this.limits; this.meter = new Meter(store, { now, luck, most: { q, t, r, w } }); this.seen = { r: 0, w: 0 }; this.inside = 0; this.folk = new Map();
-    this.pend = []; this.out = []; this.at = 0; this.ips = new Map(); this.ipT = 0; this.air = 0; this.inn = 0; this.reading = 0; this.waits = []; this.debts = new Map();
+    const { q, t, r, rows: w } = this.limits; this.meter = new Meter(store, { now, luck, most: { q, t, r, w } }); this.seen = { r: 0, w: 0 }; this.inside = 0;
+    this.pend = []; this.out = []; this.at = 0; this.ips = new Map(); this.ipT = 0; this.bad = new Map(); this.badT = 0; this.paced = 1; this.air = 0; this.inn = 0; this.reading = 0; this.waits = []; this.debts = new Map();
   }
   list() { return this.conns().filter(c => c.att && c.att.s === 1).map(c => ({ ...c.att, conn: c })); }
 
@@ -44,7 +47,14 @@ export class Room {
     const r = s.reads - seen.r, w = s.rows - seen.w;
     seen.r = s.reads; seen.w = s.rows;
     m.add('r', r); m.add('w', w);
+    const k = this.pace();
+    if (k !== this.paced && !this.dead) { this.paced = k; const text = JSON.stringify({ t: 'pace', k }); for (const s of this.list()) this.now_(s.conn, text); }
     if (!this.dead && !this.closing && this.freeDay !== m.day.d && m.part >= this.limits.share) { this.closing = true; this.shut().catch(e => this.log('하루 몫', e)); }
+  }
+  // 커서를 얼마나 덜 보낼지: 오늘 쓴 요청·시간이 몫의 40%를 넘으면 세 배 드물게(3), 70%를 넘으면 안 보냄(0)
+  pace() {
+    const { q, t, share } = this.limits, v = this.meter.day, mine = Number.isFinite(share) && this.freeDay !== v.d ? share : 1, used = Math.max(v.q / q, v.t / t) / mine;
+    return used < 0.4 ? 1 : used < 0.7 ? 3 : 0;
   }
   // 이 팀의 하루 몫을 다 썼다: 들어온 편집을 저장하고 모두 끊는다. 서버에 이 팀뿐이면 나눌 상대가 없으므로 그대로 둔다
   async shut() {
@@ -52,8 +62,9 @@ export class Room {
     if (this.host) { let t; await Promise.race([this.host.run(() => {}).then(() => this.drain(true)), new Promise(go => { t = setTimeout(go, 5000); })]).catch(() => {}); clearTimeout(t); }
     if (!this.dead) this.end(4014);
   }
-  // 한 사람이 오늘 보낸 말의 수. 확장을 고쳐 말을 쏟아붓는 팀원 하나가 팀의 하루 몫을 다 쓰지 못하게 한다
-  spoke(mid, n = 0) { const d = this.meter.day.d; let f = this.folk.get(mid); if (!f || f.d !== d) this.folk.set(mid, f = { d, n: 0 }); f.n += n; return f.n <= this.limits.q * 20 * this.limits.one; }
+  // 한 사람이 오늘 시킨 일: 보낸 말 하나에 1, 달라고 한 조각·커밋 하나에 0.5. 확장을 고쳐 쏟아붓는 팀원 하나가 팀의 하루 몫을 다 쓰지 못하게 한다.
+  // 하루 기록에 적으므로 서버가 잠들었다 깨도(말을 몰아 보내고 쉬기를 되풀이해도) 지워지지 않는다
+  spoke(mid, n = 0) { const max = this.limits.q * 20 * this.limits.one; return this.meter.who(mid, n, Math.max(1, Math.floor(max / 100))) <= max; }
   // 관리 명령(server/teams.mjs)에 보여 줄 것. 작품은 읽지 않는다
   stat() {
     if (!this.store.exists()) return null;
@@ -96,10 +107,11 @@ export class Room {
     })();
     return this.loading;
   }
-  // 하루에 쓸 수 있는 줄이 정해져 있어, 많이 쓴 날은 더 모아서 쓴다(그만큼 남에게 조금 늦게 보인다)
+  // 하루에 쓸 수 있는 줄이 정해져 있어, 앞에 쓴 뒤 이만큼 지나기 전에 온 편집은 모았다가 한 번에 쓴다(그만큼 남에게 조금 늦게 보인다).
+  // 조용하다가 온 편집은 기다리지 않는다. 여덟 명까지는 0.25초, 스무 명부터는 0.6초이고(39명이 쉬지 않고 고칠 때 줄 한도가 요청 한도보다 늦게 차는 만큼), 많이 쓴 날은 더 모은다
   gap() {
     const used = this.meter.day.w / this.limits.rows;
-    return used < 0.2 ? 250 : used < 0.5 ? 1000 : used < 0.8 ? 3000 : 8000;
+    return used < 0.2 ? Math.min(600, Math.max(250, this.conns().length * 30)) : used < 0.5 ? 2000 : used < 0.8 ? 4000 : 8000;
   }
   busy() { return this.pend.length > 0 || this.out.length > 0 || !!(this.repo && this.repo.pending()); }
   kick() {
@@ -129,7 +141,7 @@ export class Room {
         for (const [c, t, u] of out) this.now_(c, t, u);
         this.written();
         this.tick();
-        if (!this.compacting && (this.store.slot > 150 || this.logged > 2e6)) { this.compacting = true; this.host.run(async () => { await this.host.compact(); this.reset = true; }).catch(e => this.crash(e)); if (this.tight()) this.tidy(this.host); }
+        if (!this.compacting && (this.store.slot > this.limits.journal || this.logged > 4e6)) { this.compacting = true; this.host.run(async () => { await this.host.compact(); this.reset = true; }).catch(e => this.crash(e)); if (this.tight()) this.tidy(this.host); }
         this.kick();
       };
       if (q.b.size) this.store.pack(q.b).then(end).catch(e => this.crash(e)); else end([]);
@@ -190,20 +202,34 @@ export class Room {
   // ── 들어오기 ──
   // 같은 주소에서 1분에 몇 번까지. 학교처럼 한 주소를 여럿이 쓰는 곳이 있어 넉넉하다. 주소는 기억에 1분만 두고 어디에도 적지 않는다
   here() { try { return this.store.exists(); } catch { return true; } } // 읽지 못하면 open이 까닭을 알려 준다
+  // 본인 확인에 실패한 연결의 주소에 벌점을 준다. 주소는 연결과 함께 기억에만 있고 어디에도 적지 않는다
+  strike(conn, n) {
+    const ip = conn.ip;
+    if (ip === undefined) return;
+    conn.ip = undefined; // 연결 하나는 한 번만
+    const t = this.now();
+    if (Math.abs(t - this.badT) > STRIKE_MS) { this.bad.clear(); this.badT = t; }
+    if (this.bad.size < 5000 || this.bad.has(ip)) this.bad.set(ip, (this.bad.get(ip) || 0) + n);
+  }
+  // 못 들어오는 까닭을 알리고 끊는다
+  refuse(conn, code, n = 1) { this.strike(conn, n); this.drop(conn, code); }
+  // true: 받음, 'ban': 본인 확인에 거듭 실패한 주소, false: 지금은 안 받음
   admit(from) {
     const t = this.now(), ip = near(from);
     if (Math.abs(t - this.ipT) > 60000) { this.ips.clear(); this.ipT = t; }
+    if (Math.abs(t - this.badT) <= STRIKE_MS && this.bad.get(ip) >= STRIKES) return 'ban';
     const n = (this.ips.get(ip) || 0) + 1;
     if (this.ips.size < 5000 || n > 1) this.ips.set(ip, n);
     if (n > 150) return false;
     // 문제를 받고도 답하지 않는 연결은 다음 사람이 올 때 치운다. 저마다 타이머를 걸면 그동안 서버가 잠들지 못해, 열쇠 없이 접속만 해도 하루 한도를 태울 수 있다
     const all = this.conns(), wait = all.filter(c => c.att && c.att.s === 0).sort((a, b) => a.att.at - b.att.at);
-    while (wait.length && (wait.length >= 60 || Math.abs(t - wait[0].att.at) > AUTH_MS)) this.drop(wait.shift(), 4029);
+    while (wait.length && (wait.length >= 60 || Math.abs(t - wait[0].att.at) > AUTH_MS)) this.refuse(wait.shift(), 4029);
     return all.length < this.limits.conns + 60;
   }
-  open(conn, host) {
+  open(conn, host, from) {
     this.tick(1);
     const n = U.rid(24);
+    if (from !== undefined) conn.ip = near(from);
     conn.setAtt({ s: 0, n, h: host, tm: this.team, at: this.now() });
     try { if (!this.store.exists()) { this.drop(conn, 4004); return; } } catch (e) { this.log('저장소 열기', e); this.drop(conn, 4013); return; }
     this.now_(conn, JSON.stringify({ t: 'hi', v: I.PROTOCOL, n }));
@@ -211,15 +237,18 @@ export class Room {
   async auth(conn, m) {
     const { n, h, tm } = conn.att;
     conn.setAtt({ s: 2, at: this.now() }); // 문제 하나에 답은 한 번
-    if (!m || m.t !== 'auth' || m.v !== I.PROTOCOL) return this.drop(conn, 4009);
+    if (!m || m.t !== 'auth' || m.v !== I.PROTOCOL) return this.refuse(conn, 4009, 5);
     const token = m.k == null ? null : m.k, cid = typeof m.cid === 'string' && /^[0-9a-f]{12}$/.test(m.cid) ? m.cid : null;
-    if (!cid || typeof m.pub !== 'string' || (token !== null && (typeof token !== 'string' || !I.TOKEN.test(token)))) return this.drop(conn, 4001);
-    if (!await I.verify(m.pub, m.sig, I.authText({ host: h, team: tm, nonce: n, pub: m.pub, token }))) return this.drop(conn, 4001);
-    const host = await this.load(), key = U.sha(m.pub, 64);
+    if (!cid || typeof m.pub !== 'string' || (token !== null && (typeof token !== 'string' || !I.TOKEN.test(token)))) return this.refuse(conn, 4001, 5);
+    if (!await I.verify(m.pub, m.sig, I.authText({ host: h, team: tm, nonce: n, pub: m.pub, token }))) return this.refuse(conn, 4001, 5);
+    const key = U.sha(m.pub, 64);
+    // 서버가 잠들어 있을 때 모르는 열쇠가 오면, 저장된 것을 다 읽기 전에 한두 줄만 보고 돌려보낸다(아무 열쇠나 만들어 두드려 읽기 한도를 태울 수 없게)
+    if (!this.loading && !this.store.get('x:k:' + key) && !(token && this.store.get('x:t:' + I.tokenHash(token)))) return this.refuse(conn, token ? 4006 : 4002);
+    const host = await this.load();
     await host.run(() => {
       if (conn.att.s !== 2) return;
       const mid = host.enter(key, token, typeof m.name === 'string' ? I.cleanName(m.name) : '');
-      if (typeof mid === 'number') return this.drop(conn, mid);
+      if (typeof mid === 'number') return mid === 4007 ? this.drop(conn, mid) : this.refuse(conn, mid);
       if (!this.spoke(mid)) return this.drop(conn, 4014);
       const t = this.now();
       for (const s of this.list()) if ((s.mid === mid && s.cid === cid) || (s.conn.seen() || t) < t - DEAD_MS) { this.drop(s.conn, 4029); host.all({ t: 'pr', gone: s.sid }); }
@@ -228,7 +257,7 @@ export class Room {
       if (on.length >= this.limits.conns) return this.drop(conn, 4007);
       const s = { s: 1, sid: U.rid(6), mid, cid, key, lv: host.role(mid).level, br: null, where: null };
       conn.setAtt(s);
-      this.send(conn, { t: 'in', sid: s.sid, mid, team: this.repo.extra.get('team').name });
+      this.send(conn, { t: 'in', sid: s.sid, mid, team: this.repo.extra.get('team').name, pace: this.paced });
       host.all({ t: 'pr', one: { sid: s.sid, mid, br: null, where: null } }, o => o.sid !== s.sid);
       if (!on.length) this.tidy(host);
     });
@@ -281,11 +310,11 @@ export class Room {
     if (this.dead || !a || a.s === 9 || a.s === 2) return;
     if (a.s === 1 && !this.spoke(a.mid, 1)) return this.drop(conn, 4014);
     if (typeof data !== 'string') return this.drop(conn, 4009);
-    if (data.length > (a.s === 0 ? 2000 : a.lv >= 1 ? this.limits.msg : 64000) || !this.rate(conn, 'all') || !R.light(data, 2e5)) return this.drop(conn, a.s ? 4029 : 4001);
+    if (data.length > (a.s === 0 ? 2000 : a.lv >= 1 ? this.limits.msg : 64000) || !this.rate(conn, 'all') || !R.light(data, 2e5)) return a.s ? this.drop(conn, 4029) : this.refuse(conn, 4001, 5);
     // 큰 글을 여럿이 한꺼번에 올리면 풀어 보지도 않고 잠시 뒤 다시 하라고 한다
     if (data.length > 2e5 && this.inn > 0 && this.inn + data.length > INN) { const q = /^\{"t":"ask","q":(\d{1,15}),/.exec(data); if (!q) return this.drop(conn, 4029); this.now_(conn, JSON.stringify({ t: 'ans', q: +q[1], e: '서버가 바빠요. 잠시 뒤 다시 해 주세요.', busy: 1 })); return; }
     let m;
-    try { m = JSON.parse(data); } catch { return this.drop(conn, a.s ? 4029 : 4001); }
+    try { m = JSON.parse(data); } catch { return a.s ? this.drop(conn, 4029) : this.refuse(conn, 4001, 5); }
     this.inn += data.length;
     try {
       if (a.s === 0) { try { return await this.auth(conn, m); } finally { if (conn.att.s === 2) this.drop(conn, 4029); } } // 저장소가 바빠 끝내지 못했으면 다시 오게
@@ -314,6 +343,9 @@ export class Room {
     const q = Number.isSafeInteger(m.q) ? m.q : 0, what = typeof m.m === 'string' ? m.m : '', read = what === 'blobs' || what === 'commits';
     const ans = o => { const t = { t: 'ans', q, ...o }; if (read) this.now_(conn, JSON.stringify(t)); else this.send(conn, t); };
     if (!this.rate(conn, 'ask') || (!LIGHT.has(what) && !this.rate(conn, 'heavy')) || (conn.asks || 0) >= 24) return ans({ e: '너무 자주 요청했어요. 잠시 뒤 다시 해 주세요.' });
+    // 조각·커밋을 달라는 것은 말 하나로 수백 줄을 읽는다. 읽은 만큼 그 사람의 하루 몫에서 센다
+    const many = what === 'blobs' ? m.a?.hs : what === 'commits' ? m.a?.ids : null;
+    if (Array.isArray(many) && !this.spoke(conn.att.mid, Math.min(many.length, 400) / 2)) return this.drop(conn, 4014);
     conn.asks = (conn.asks || 0) + 1;
     const go = async () => { const host = await this.load(), r = await host.ask(this.me(conn), what, m.a); ans({ r: r === undefined ? null : r }); };
     try { await (read ? this.read(conn, go) : this.line(conn, go)); } catch (e) { if (!this.host) throw e; this.log('물음', what, e); ans({ e: this.say(e) }); } finally { conn.asks--; }
@@ -322,6 +354,7 @@ export class Room {
   // 연결이 끊김. a: 끊기 전의 att
   closed(conn) {
     const a = conn.att;
+    if (a && a.s === 0) this.strike(conn, 1); // 접속만 하고 끊음
     conn.setAtt({ s: 9 }); this.forget(conn);
     if (!a || a.s !== 1 || this.dead) return;
     for (const s of this.list()) this.send(s.conn, { t: 'pr', gone: a.sid });

@@ -89,5 +89,10 @@
   const cleanCur = c => (c && typeof c === 'object' ? { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null } : null);
   const cleanPerson = p => ({ sid: short(p && p.sid, 40), mid: short(p && p.mid, 40), br: short(p && p.br) || null, where: cleanWhere(p && p.where) });
 
-  return { short, cleanWhere, cleanCur, cleanPerson, sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
+  // 커서를 몇 ms마다 보낼지(0이면 안 보냄). 서버가 받는 말 20개가 하루 10만 번 한도의 1번이라 아껴 보낸다: 팀이 클수록 드물게 해서,
+  // 모두가 쉬지 않고 움직여도 팀 전체가 1초에 열댓 개를 넘기 어렵다. pace: 서버가 알려 주는 배수(많이 쓴 날 3, 거의 다 쓴 날 0)
+  const curGap = (people, pace = 1) => (pace > 0 ? Math.min(3000, Math.max(300, people * 100)) * pace : 0);
+  const pace = k => (k === 0 || k === 3 ? k : 1); // 서버가 보낸 값은 정해진 것만
+
+  return { short, cleanWhere, cleanCur, cleanPerson, curGap, pace, sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
 });

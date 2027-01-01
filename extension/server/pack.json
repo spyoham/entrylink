@@ -1,8 +1,8 @@
 {
- "v": "2.1",
+ "v": "2.2",
  "name": "entrylink",
  "module": "index.js",
- "sha": "3306380d6d709274d8cd1670c181a40ab14f2ba533c4e4c88a856d4afbf7b04d",
+ "sha": "4b1ab3ac102514a72c9578735f2aef7f2fcb0f62454dce3b0c6bcba9da9fdc04",
  "query": "?excludeScript=true&bindings_inherit=strict",
  "date": "2025-08-01",
  "meta": {
@@ -102,9 +102,9 @@
   },
   {
    "path": "/version.json",
-   "hash": "5ec5993e1d96f78705b577040211e612",
+   "hash": "e55632dca57163c92910c8b31424dbc3",
    "type": "application/json",
-   "text": "{\"entrylink\":\"2.1\"}\n"
+   "text": "{\"entrylink\":\"2.2\"}\n"
   }
  ]
 }

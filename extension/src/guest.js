@@ -15,12 +15,12 @@
     // hooks: onChange(what), onNote(kind, text), onDenied(keys, why), onConflict(keys), onCursor(sid, c), beforeLoad(units), 그리고 Client의 onApplyError·onSuspicious·onMixedForm
     constructor({ repo, me, adapter, hooks = {}, cid, log = () => {} }) {
       Object.assign(this, { repo, me, adapter, hooks, cid, log });
-      this.people = new Map(); this.roster = new Map(); this.br = null; this.client = null; this.link = null; this.early = [];
+      this.people = new Map(); this.roster = new Map(); this.br = null; this.client = null; this.link = null; this.early = []; this.pace = 1;
       this.fought = new Map(); this.again = 0;
     }
     // link: { sid, mid, send(msg), ask(m, a) → Promise }
     async attach(link) {
-      this.link = link; this.sid = link.sid; this.mid = link.mid; this.people.clear(); this.waiting = null; this.loading = this.stale = false; this.asked = null;
+      this.link = link; this.sid = link.sid; this.mid = link.mid; this.pace = U.pace(link.pace); this.people.clear(); this.waiting = null; this.loading = this.stale = false; this.asked = null;
       this.repo.fetcher = hs => link.ask('blobs', { hs });
       const got = await link.ask('sync');
       if (this.link !== link) return;
@@ -151,6 +151,12 @@
           this.hello();
           return;
         case 'recs': this.takeRecs(msg.list); this.refresh(); return;
+        case 'pace': { // 서버가 오늘 한도를 아끼려고 커서를 덜 보내라고 함
+          const k = U.pace(msg.k);
+          if (k === 0 && this.pace !== 0 && this.hooks.onNote) this.hooks.onNote('', '오늘 서버의 무료 한도를 아끼려고 커서 표시를 쉬어요. 편집은 그대로 맞춰져요.');
+          this.pace = k;
+          return;
+        }
         case 'head': // 작품을 넣는 중에 온 커밋은 다 넣은 뒤에 반영한다. 먼저 반영하면 뒤늦게 들어가는 옛 작품이 덮어쓴다
           this.repo.addCommits(msg.list); this.repo.heads.set(msg.br, [msg.head, msg.d]);
           if (msg.br === this.target && (this.loading || this.br !== msg.br)) this.early.push(msg); else this.onHead(msg);

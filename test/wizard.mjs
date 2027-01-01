@@ -31,7 +31,8 @@ await test('처음 올릴 때 확장이 보내는 것은 진짜 wrangler가 보�
   ok(steps.length === 3 && mid === 1, '진행 알림, 올라간 바로 뒤에 부름', [steps, mid]);
   ok(S(sent(W)) === S(sent(E)), '바꾸는 요청의 차례', [sent(W), sent(E)]);
   const body = (f, re) => f.log.find(e => e.method !== 'GET' && re.test(e.path)), plain = p => p.map(x => [x.name, x.file, x.type, x.body.toString('base64')]);
-  ok(body(W, /session$/).body.equals(body(E, /session$/).body), '고정 파일 목록', body(E, /session$/).body.toString());
+  // wrangler는 파일을 한꺼번에 읽어 끝나는 차례대로 적는다. 목록의 차례는 뜻이 없으므로 이름순으로 견준다
+  ok(S(JSON.parse(body(W, /session$/).body)) === S(JSON.parse(body(E, /session$/).body)), '고정 파일 목록', body(E, /session$/).body.toString());
   ok(S(plain(body(W, /assets\/upload$/).parts)) === S(plain(body(E, /assets\/upload$/).parts)) && body(E, /assets\/upload$/).query === body(W, /assets\/upload$/).query, '고정 파일');
   ok(/^Bearer session-/.test(body(E, /assets\/upload$/).auth), '파일은 토큰이 아니라 받은 증표로 올림');
   const [w, e] = [put(W)[0], put(E)[0]], mw = metaOf(w), me = metaOf(e);

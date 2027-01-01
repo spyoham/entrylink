@@ -155,7 +155,9 @@ var require_util = __commonJS({
       }, "cleanWhere");
       const cleanCur = /* @__PURE__ */ __name((c) => c && typeof c === "object" ? { x: Number.isFinite(c.x) ? c.x : null, y: Number.isFinite(c.y) ? c.y : null, sel: short(c.sel) || null } : null, "cleanCur");
       const cleanPerson = /* @__PURE__ */ __name((p) => ({ sid: short(p && p.sid, 40), mid: short(p && p.mid, 40), br: short(p && p.br) || null, where: cleanWhere(p && p.where) }), "cleanPerson");
-      return { short, cleanWhere, cleanCur, cleanPerson, sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
+      const curGap = /* @__PURE__ */ __name((people, pace2 = 1) => pace2 > 0 ? Math.min(3e3, Math.max(300, people * 100)) * pace2 : 0, "curGap");
+      const pace = /* @__PURE__ */ __name((k) => k === 0 || k === 3 ? k : 1, "pace");
+      return { short, cleanWhere, cleanCur, cleanPerson, curGap, pace, sha, quick, diff, patch, b64, unb64, textB64, unTextB64, rid, gzip, gunzip };
     });
   }
 });
@@ -250,7 +252,7 @@ var require_ident = __commonJS({
         4009: { stop: true, m: "\uD655\uC7A5\uACFC \uC11C\uBC84\uC758 \uD310\uC774 \uB2EC\uB77C\uC694. \uD655\uC7A5\uC744 \uC0C8 \uD310\uC73C\uB85C \uBC14\uAFB8\uAC70\uB098, \uC11C\uBC84\uB97C \uC62C\uB9B0 \uC0AC\uB78C\uC5D0\uAC8C \uC54C\uB824 \uC8FC\uC138\uC694." },
         4010: { stop: true, m: '\uC774 \uAE30\uAE30\uC758 \uC5F0\uACB0\uC744 \uB04A\uC5C8\uC5B4\uC694(\uB2E4\uB978 \uAE30\uAE30\uC5D0\uC11C "\uB2E4\uB978 \uAE30\uAE30 \uBAA8\uB450 \uB04A\uAE30"\uB97C \uB204\uB984).' },
         4013: { wait: 6e4, m: "\uC11C\uBC84\uAC00 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC5B4\uC694(\uD558\uB8E8 \uBB34\uB8CC \uD55C\uB3C4\uB098 \uC800\uC7A5 \uACF5\uAC04\uC774 \uCC3C\uC744 \uC218 \uC788\uC5B4\uC694). \uACE0\uCE5C \uAC83\uC740 \uC774 \uD654\uBA74\uC5D0 \uC788\uACE0, \uB2E4\uC2DC \uC774\uC5B4\uC9C0\uBA74 \uBCF4\uB0B4\uC694." },
-        4014: { wait: 6e5, m: "\uC624\uB298 \uC774 \uD300\uC774 \uC4F8 \uC218 \uC788\uB294 \uC11C\uBC84 \uD55C\uB3C4\uB97C \uB2E4 \uC37C\uC5B4\uC694. \uC624\uC804 9\uC2DC\uAC00 \uC9C0\uB098\uBA74 \uB2E4\uC2DC \uC774\uC5B4\uC838\uC694. \uACE0\uCE5C \uAC83\uC740 \uC774 \uD654\uBA74\uC5D0 \uC788\uC73C\uB2C8 \uC5D4\uD2B8\uB9AC\uC5D0\uB3C4 \uC800\uC7A5\uD574 \uB450\uC138\uC694." },
+        4014: { wait: 6e5, m: "\uC624\uB298 \uC774 \uD300\uC5D0\uC11C \uC4F8 \uC218 \uC788\uB294 \uC11C\uBC84 \uD55C\uB3C4\uB97C \uB2E4 \uC37C\uC5B4\uC694. \uC624\uC804 9\uC2DC\uAC00 \uC9C0\uB098\uBA74 \uB2E4\uC2DC \uC774\uC5B4\uC838\uC694. \uACE0\uCE5C \uAC83\uC740 \uC774 \uD654\uBA74\uC5D0 \uC788\uC73C\uB2C8 \uC5D4\uD2B8\uB9AC\uC5D0\uB3C4 \uC800\uC7A5\uD574 \uB450\uC138\uC694." },
         4029: { wait: 15e3, m: "\uC11C\uBC84\uAC00 \uC7A0\uC2DC \uC26C\uC5B4 \uB2EC\uB77C\uACE0 \uD588\uC5B4\uC694. \uACE7 \uB2E4\uC2DC \uC774\uC5B4\uC694." }
       };
       return { PROTOCOL, LEVEL: LEVEL2, NOBODY, newKey, sign, verify, authText, newToken, tokenHash, PUB, TEAM: TEAM2, TOKEN, MID, BR: BR2, LOCK: LOCK2, REASON: REASON2, cleanName, COLORS, roster, HOST, wsUrl, webUrl, readCreate, invite, readInvite, teamOk, WHY };
@@ -3415,7 +3417,7 @@ var Host = class {
 };
 
 // src/gate.js
-var GATE = { ip: 300, make: 30, team: 600, ask: 60, one: 15, most: 2e4 };
+var GATE = { ip: 150, make: 30, team: 600, ask: 10, most: 2e4, ban: 6e5 };
 function near(ip) {
   if (!ip.includes(":")) return ip;
   const [a, b] = ip.toLowerCase().split("::"), head = a ? a.split(":") : [], tail = b ? b.split(":") : [];
@@ -3433,14 +3435,16 @@ var Gate = class {
     this.at = 0;
     this.yes = /* @__PURE__ */ new Set();
     this.no = /* @__PURE__ */ new Set();
-    this.asked = /* @__PURE__ */ new Set();
+    this.banned = /* @__PURE__ */ new Map();
+    this.loading = null;
+    this.gen = 0;
+    this.got = 0;
   }
   roll() {
     const t = this.now();
     if (Math.abs(t - this.at) > 6e4) {
       this.n.clear();
       this.no.clear();
-      this.asked.clear();
       this.at = t;
     }
   }
@@ -3451,26 +3455,56 @@ var Gate = class {
     if (n > 1 || this.n.size < this.max.most) this.n.set(key, n);
     return n <= max;
   }
-  // 이 번호를 팀 서버로 보내도 되는가: true 보냄, false 없는 팀, null 잠시 뒤 다시
-  // 있다고 확인된 팀은 늘 보낸다. 처음 보는 번호는 팀 서버가 직접 답하게 하되(learn) 1분에 몇 개까지만 보내서, 번호를 지어내 쏟아부어도 팀 서버의 한도가 줄지 않게 한다
-  // 같은 번호는 여럿이 한꺼번에 와도 하나로 센다(한 반이 같은 때 들어오는 것)
-  may(id, { teams = 0, ip = "" } = {}) {
+  ban(ip) {
+    if (this.banned.size >= this.max.most) this.banned.clear();
+    this.banned.set(ip, this.now() + this.max.ban);
+  }
+  isBanned(ip) {
+    const until = this.banned.get(ip);
+    if (until === void 0) return false;
+    if (this.now() < until) return true;
+    this.banned.delete(ip);
+    return false;
+  }
+  // 이 번호의 팀이 있는가: true 있음, false 없음, null 잠시 뒤 다시.  load(): 만든 팀 번호 모두(팀 명부)
+  // 처음 보는 번호는 팀 서버에 묻지 않고 명부를 다시 읽어 안다. 명부는 1분에 몇 번만 읽으므로, 번호를 아무리 지어내 쏟아부어도 팀 서버는 하나도 깨지 않는다
+  async may(id, load) {
     if (this.yes.has(id)) return true;
     this.roll();
     if (this.no.has(id)) return false;
-    if (this.asked.has(id)) return true;
-    if (!this.hit("q" + ip, this.max.one) || !this.hit("ask", Math.max(this.max.ask, teams))) return null;
-    this.asked.add(id);
-    return true;
+    const mine = this.gen;
+    for (; ; ) {
+      if (!this.loading) {
+        if (!this.hit("ask", this.max.ask)) return null;
+        const g = ++this.gen;
+        this.loading = Promise.resolve().then(load).then((ids) => {
+          this.yes = new Set(ids);
+          this.got = g;
+        }).finally(() => {
+          this.loading = null;
+        });
+      }
+      try {
+        await this.loading;
+      } catch {
+        return null;
+      }
+      if (this.yes.has(id)) return true;
+      if (this.got > mine) {
+        if (this.no.size < this.max.most) this.no.add(id);
+        return false;
+      }
+    }
   }
+  // 팀을 만들었거나(true) 지웠다(false)
   learn(id, is) {
     if (is) {
-      if (this.yes.size >= this.max.most) this.yes.clear();
+      this.no.delete(id);
       this.yes.add(id);
       return;
     }
     this.yes.delete(id);
-    if (this.asked.has(id)) this.no.add(id);
+    if (this.no.size < this.max.most) this.no.add(id);
   }
 };
 
@@ -3495,15 +3529,31 @@ var Meter = class {
     if (!this.v || this.v.d !== d) this.v = { d, q: 0, t: 0, r: 0, w: 0 };
     return this.v;
   }
-  add(k, n) {
-    if (!(n > 0)) return;
-    const step = this.most[k] / PART, v = this.day, more = n >= step ? n : this.luck() < n / step ? step : 0;
-    if (!more) return;
-    v[k] += more;
+  // step보다 작은 것은 n/step의 확률로 step만큼 센다(맞는 값의 평균이 실제 값과 같다)
+  some(n, step) {
+    return n >= step ? n : this.luck() < n / step ? step : 0;
+  }
+  keep() {
     try {
-      if (this.store.exists()) this.store.put("day", v);
+      if (this.store.exists()) this.store.put("day", this.v);
     } catch {
     }
+  }
+  add(k, n) {
+    if (!(n > 0)) return;
+    const v = this.day, more = this.some(n, this.most[k] / PART);
+    if (!more) return;
+    v[k] += more;
+    this.keep();
+  }
+  // 팀원 id가 오늘 시킨 일에 n을 더하고 합을 돌려준다
+  who(id, n, step) {
+    const v = this.day, more = n > 0 ? this.some(n, step) : 0;
+    if (more) {
+      (v.who ??= {})[id] = (v.who[id] || 0) + more;
+      this.keep();
+    }
+    return v.who?.[id] || 0;
   }
   // 네 가지 가운데 가장 많이 쓴 것이 하루 한도의 얼마인가(1이면 다 씀)
   get part() {
@@ -3513,10 +3563,12 @@ var Meter = class {
 };
 
 // src/room.js
-var LIMITS = { members: 100, conns: 200, project: 4e7, unit: import_repo3.default.UNIT, units: 8e3, team: 4e8, commits: 2e4, entries: 1e6, recs: 3e6, rows: 1e5, q: 1e5, t: 101562, r: 5e6, share: 0.6, one: 0.25, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 15e5, msg: 12e6 };
-var RATE = { all: [60, 600], cur: [12, 40], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+var LIMITS = { members: 100, conns: 200, project: 4e7, unit: import_repo3.default.UNIT, units: 8e3, team: 4e8, commits: 2e4, entries: 1e6, recs: 3e6, rows: 1e5, q: 1e5, t: 101562, r: 5e6, share: 0.6, one: 0.1, journal: 400, old: 6e6, mem: 12e6, held: 6e6, heavy: 6e6, bulk: 15e5, msg: 12e6 };
+var RATE = { all: [30, 600], cur: [5, 20], where: [5, 20], put: [8, 40], ask: [30, 200], heavy: [2, 25] };
+var STRIKES = 100;
+var STRIKE_MS = 6e5;
 var LIGHT = /* @__PURE__ */ new Set(["commits", "blobs", "up", "lock"]);
-var BULKY = 5e4;
+var BULKY = 2e5;
 var AIR = 12e6;
 var AIR_ALL = 36e6;
 var AIR_MS = 9e4;
@@ -3541,12 +3593,14 @@ var Room = class {
     this.meter = new Meter(store, { now, luck, most: { q, t, r, w } });
     this.seen = { r: 0, w: 0 };
     this.inside = 0;
-    this.folk = /* @__PURE__ */ new Map();
     this.pend = [];
     this.out = [];
     this.at = 0;
     this.ips = /* @__PURE__ */ new Map();
     this.ipT = 0;
+    this.bad = /* @__PURE__ */ new Map();
+    this.badT = 0;
+    this.paced = 1;
     this.air = 0;
     this.inn = 0;
     this.reading = 0;
@@ -3569,10 +3623,21 @@ var Room = class {
     seen.w = s.rows;
     m.add("r", r);
     m.add("w", w);
+    const k = this.pace();
+    if (k !== this.paced && !this.dead) {
+      this.paced = k;
+      const text2 = JSON.stringify({ t: "pace", k });
+      for (const s2 of this.list()) this.now_(s2.conn, text2);
+    }
     if (!this.dead && !this.closing && this.freeDay !== m.day.d && m.part >= this.limits.share) {
       this.closing = true;
       this.shut().catch((e) => this.log("\uD558\uB8E8 \uBAAB", e));
     }
+  }
+  // 커서를 얼마나 덜 보낼지: 오늘 쓴 요청·시간이 몫의 40%를 넘으면 세 배 드물게(3), 70%를 넘으면 안 보냄(0)
+  pace() {
+    const { q, t, share } = this.limits, v = this.meter.day, mine = Number.isFinite(share) && this.freeDay !== v.d ? share : 1, used = Math.max(v.q / q, v.t / t) / mine;
+    return used < 0.4 ? 1 : used < 0.7 ? 3 : 0;
   }
   // 이 팀의 하루 몫을 다 썼다: 들어온 편집을 저장하고 모두 끊는다. 서버에 이 팀뿐이면 나눌 상대가 없으므로 그대로 둔다
   async shut() {
@@ -3592,13 +3657,11 @@ var Room = class {
     }
     if (!this.dead) this.end(4014);
   }
-  // 한 사람이 오늘 보낸 말의 수. 확장을 고쳐 말을 쏟아붓는 팀원 하나가 팀의 하루 몫을 다 쓰지 못하게 한다
+  // 한 사람이 오늘 시킨 일: 보낸 말 하나에 1, 달라고 한 조각·커밋 하나에 0.5. 확장을 고쳐 쏟아붓는 팀원 하나가 팀의 하루 몫을 다 쓰지 못하게 한다.
+  // 하루 기록에 적으므로 서버가 잠들었다 깨도(말을 몰아 보내고 쉬기를 되풀이해도) 지워지지 않는다
   spoke(mid, n = 0) {
-    const d = this.meter.day.d;
-    let f = this.folk.get(mid);
-    if (!f || f.d !== d) this.folk.set(mid, f = { d, n: 0 });
-    f.n += n;
-    return f.n <= this.limits.q * 20 * this.limits.one;
+    const max = this.limits.q * 20 * this.limits.one;
+    return this.meter.who(mid, n, Math.max(1, Math.floor(max / 100))) <= max;
   }
   // 관리 명령(server/teams.mjs)에 보여 줄 것. 작품은 읽지 않는다
   stat() {
@@ -3664,10 +3727,11 @@ var Room = class {
     })();
     return this.loading;
   }
-  // 하루에 쓸 수 있는 줄이 정해져 있어, 많이 쓴 날은 더 모아서 쓴다(그만큼 남에게 조금 늦게 보인다)
+  // 하루에 쓸 수 있는 줄이 정해져 있어, 앞에 쓴 뒤 이만큼 지나기 전에 온 편집은 모았다가 한 번에 쓴다(그만큼 남에게 조금 늦게 보인다).
+  // 조용하다가 온 편집은 기다리지 않는다. 여덟 명까지는 0.25초, 스무 명부터는 0.6초이고(39명이 쉬지 않고 고칠 때 줄 한도가 요청 한도보다 늦게 차는 만큼), 많이 쓴 날은 더 모은다
   gap() {
     const used = this.meter.day.w / this.limits.rows;
-    return used < 0.2 ? 250 : used < 0.5 ? 1e3 : used < 0.8 ? 3e3 : 8e3;
+    return used < 0.2 ? Math.min(600, Math.max(250, this.conns().length * 30)) : used < 0.5 ? 2e3 : used < 0.8 ? 4e3 : 8e3;
   }
   busy() {
     return this.pend.length > 0 || this.out.length > 0 || !!(this.repo && this.repo.pending());
@@ -3715,7 +3779,7 @@ var Room = class {
         for (const [c, t, u] of out) this.now_(c, t, u);
         this.written();
         this.tick();
-        if (!this.compacting && (this.store.slot > 150 || this.logged > 2e6)) {
+        if (!this.compacting && (this.store.slot > this.limits.journal || this.logged > 4e6)) {
           this.compacting = true;
           this.host.run(async () => {
             await this.host.compact();
@@ -3849,22 +3913,42 @@ var Room = class {
     }
   }
   // 읽지 못하면 open이 까닭을 알려 준다
+  // 본인 확인에 실패한 연결의 주소에 벌점을 준다. 주소는 연결과 함께 기억에만 있고 어디에도 적지 않는다
+  strike(conn, n) {
+    const ip = conn.ip;
+    if (ip === void 0) return;
+    conn.ip = void 0;
+    const t = this.now();
+    if (Math.abs(t - this.badT) > STRIKE_MS) {
+      this.bad.clear();
+      this.badT = t;
+    }
+    if (this.bad.size < 5e3 || this.bad.has(ip)) this.bad.set(ip, (this.bad.get(ip) || 0) + n);
+  }
+  // 못 들어오는 까닭을 알리고 끊는다
+  refuse(conn, code, n = 1) {
+    this.strike(conn, n);
+    this.drop(conn, code);
+  }
+  // true: 받음, 'ban': 본인 확인에 거듭 실패한 주소, false: 지금은 안 받음
   admit(from) {
     const t = this.now(), ip = near(from);
     if (Math.abs(t - this.ipT) > 6e4) {
       this.ips.clear();
       this.ipT = t;
     }
+    if (Math.abs(t - this.badT) <= STRIKE_MS && this.bad.get(ip) >= STRIKES) return "ban";
     const n = (this.ips.get(ip) || 0) + 1;
     if (this.ips.size < 5e3 || n > 1) this.ips.set(ip, n);
     if (n > 150) return false;
     const all = this.conns(), wait = all.filter((c) => c.att && c.att.s === 0).sort((a, b) => a.att.at - b.att.at);
-    while (wait.length && (wait.length >= 60 || Math.abs(t - wait[0].att.at) > AUTH_MS)) this.drop(wait.shift(), 4029);
+    while (wait.length && (wait.length >= 60 || Math.abs(t - wait[0].att.at) > AUTH_MS)) this.refuse(wait.shift(), 4029);
     return all.length < this.limits.conns + 60;
   }
-  open(conn, host) {
+  open(conn, host, from) {
     this.tick(1);
     const n = import_util3.default.rid(24);
+    if (from !== void 0) conn.ip = near(from);
     conn.setAtt({ s: 0, n, h: host, tm: this.team, at: this.now() });
     try {
       if (!this.store.exists()) {
@@ -3881,15 +3965,17 @@ var Room = class {
   async auth(conn, m) {
     const { n, h, tm } = conn.att;
     conn.setAtt({ s: 2, at: this.now() });
-    if (!m || m.t !== "auth" || m.v !== import_ident2.default.PROTOCOL) return this.drop(conn, 4009);
+    if (!m || m.t !== "auth" || m.v !== import_ident2.default.PROTOCOL) return this.refuse(conn, 4009, 5);
     const token = m.k == null ? null : m.k, cid = typeof m.cid === "string" && /^[0-9a-f]{12}$/.test(m.cid) ? m.cid : null;
-    if (!cid || typeof m.pub !== "string" || token !== null && (typeof token !== "string" || !import_ident2.default.TOKEN.test(token))) return this.drop(conn, 4001);
-    if (!await import_ident2.default.verify(m.pub, m.sig, import_ident2.default.authText({ host: h, team: tm, nonce: n, pub: m.pub, token }))) return this.drop(conn, 4001);
-    const host = await this.load(), key = import_util3.default.sha(m.pub, 64);
+    if (!cid || typeof m.pub !== "string" || token !== null && (typeof token !== "string" || !import_ident2.default.TOKEN.test(token))) return this.refuse(conn, 4001, 5);
+    if (!await import_ident2.default.verify(m.pub, m.sig, import_ident2.default.authText({ host: h, team: tm, nonce: n, pub: m.pub, token }))) return this.refuse(conn, 4001, 5);
+    const key = import_util3.default.sha(m.pub, 64);
+    if (!this.loading && !this.store.get("x:k:" + key) && !(token && this.store.get("x:t:" + import_ident2.default.tokenHash(token)))) return this.refuse(conn, token ? 4006 : 4002);
+    const host = await this.load();
     await host.run(() => {
       if (conn.att.s !== 2) return;
       const mid = host.enter(key, token, typeof m.name === "string" ? import_ident2.default.cleanName(m.name) : "");
-      if (typeof mid === "number") return this.drop(conn, mid);
+      if (typeof mid === "number") return mid === 4007 ? this.drop(conn, mid) : this.refuse(conn, mid);
       if (!this.spoke(mid)) return this.drop(conn, 4014);
       const t = this.now();
       for (const s2 of this.list()) if (s2.mid === mid && s2.cid === cid || (s2.conn.seen() || t) < t - DEAD_MS) {
@@ -3901,7 +3987,7 @@ var Room = class {
       if (on.length >= this.limits.conns) return this.drop(conn, 4007);
       const s = { s: 1, sid: import_util3.default.rid(6), mid, cid, key, lv: host.role(mid).level, br: null, where: null };
       conn.setAtt(s);
-      this.send(conn, { t: "in", sid: s.sid, mid, team: this.repo.extra.get("team").name });
+      this.send(conn, { t: "in", sid: s.sid, mid, team: this.repo.extra.get("team").name, pace: this.paced });
       host.all({ t: "pr", one: { sid: s.sid, mid, br: null, where: null } }, (o) => o.sid !== s.sid);
       if (!on.length) this.tidy(host);
     });
@@ -3984,7 +4070,7 @@ var Room = class {
     if (this.dead || !a || a.s === 9 || a.s === 2) return;
     if (a.s === 1 && !this.spoke(a.mid, 1)) return this.drop(conn, 4014);
     if (typeof data !== "string") return this.drop(conn, 4009);
-    if (data.length > (a.s === 0 ? 2e3 : a.lv >= 1 ? this.limits.msg : 64e3) || !this.rate(conn, "all") || !import_repo3.default.light(data, 2e5)) return this.drop(conn, a.s ? 4029 : 4001);
+    if (data.length > (a.s === 0 ? 2e3 : a.lv >= 1 ? this.limits.msg : 64e3) || !this.rate(conn, "all") || !import_repo3.default.light(data, 2e5)) return a.s ? this.drop(conn, 4029) : this.refuse(conn, 4001, 5);
     if (data.length > 2e5 && this.inn > 0 && this.inn + data.length > INN) {
       const q = /^\{"t":"ask","q":(\d{1,15}),/.exec(data);
       if (!q) return this.drop(conn, 4029);
@@ -3995,7 +4081,7 @@ var Room = class {
     try {
       m = JSON.parse(data);
     } catch {
-      return this.drop(conn, a.s ? 4029 : 4001);
+      return a.s ? this.drop(conn, 4029) : this.refuse(conn, 4001, 5);
     }
     this.inn += data.length;
     try {
@@ -4058,6 +4144,8 @@ var Room = class {
       else this.send(conn, t);
     }, "ans");
     if (!this.rate(conn, "ask") || !LIGHT.has(what) && !this.rate(conn, "heavy") || (conn.asks || 0) >= 24) return ans({ e: "\uB108\uBB34 \uC790\uC8FC \uC694\uCCAD\uD588\uC5B4\uC694. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD574 \uC8FC\uC138\uC694." });
+    const many = what === "blobs" ? m.a?.hs : what === "commits" ? m.a?.ids : null;
+    if (Array.isArray(many) && !this.spoke(conn.att.mid, Math.min(many.length, 400) / 2)) return this.drop(conn, 4014);
     conn.asks = (conn.asks || 0) + 1;
     const go = /* @__PURE__ */ __name(async () => {
       const host = await this.load(), r = await host.ask(this.me(conn), what, m.a);
@@ -4079,6 +4167,7 @@ var Room = class {
   // 연결이 끊김. a: 끊기 전의 att
   closed(conn) {
     const a = conn.att;
+    if (a && a.s === 0) this.strike(conn, 1);
     conn.setAtt({ s: 9 });
     this.forget(conn);
     if (!a || a.s !== 1 || this.dead) return;
@@ -4258,14 +4347,18 @@ var index_default = {
     if (TEAM.test(id) && req.method === "GET") {
       if (!ok) return json({ e: "\uC5EC\uAE30\uC11C\uB294 \uBD80\uB97C \uC218 \uC5C6\uC5B4\uC694." }, 403);
       if ((req.headers.get("upgrade") || "").toLowerCase() !== "websocket") return json({ e: "\uC6F9\uC18C\uCF13\uB9CC \uB429\uB2C8\uB2E4." }, 426);
-      if (!gate.hit("i" + ip, GATE.ip)) return busy();
-      const may = gate.may(id, { teams: teamsOf(env), ip });
+      if (gate.isBanned(ip + "|" + id) || !gate.hit("i" + ip, GATE.ip)) return busy();
+      const may = await gate.may(id, () => index(env).all());
       if (may === false) return nobody();
       if (may === null || !gate.hit("t" + id, GATE.team)) return busy();
       const r = await team(env, id).fetch(req);
-      if (r.status !== 101 && r.status !== 404) return r;
-      gate.learn(id, r.status === 101);
-      return r.status === 101 ? r : nobody();
+      if (r.headers.get("x-ban")) {
+        gate.ban(ip + "|" + id);
+        return busy();
+      }
+      if (r.status !== 404) return r;
+      gate.learn(id, false);
+      return nobody();
     }
     return json({ e: "\uC5C6\uB294 \uC8FC\uC18C\uC608\uC694." }, 404, cors);
   }
@@ -4322,6 +4415,7 @@ async function create(req, env, cors) {
     await index(env).remove(id);
     return json({ e: "\uD300\uC744 \uB9CC\uB4E4\uC9C0 \uBABB\uD588\uC5B4\uC694. \uC11C\uBC84\uC758 \uD558\uB8E8 \uBB34\uB8CC \uD55C\uB3C4\uAC00 \uCC3C\uC744 \uC218 \uC788\uC5B4\uC694." }, 500, cors);
   }
+  gate.learn(id, true);
   return json({ id }, 200, cors);
 }
 __name(create, "create");
@@ -4341,6 +4435,7 @@ async function admin(req, env, back) {
     if (!await index(env).has(m.id)) return json({ e: "\uC5C6\uB294 \uD300\uC774\uC5D0\uC694." }, 404, back);
     await team(env, m.id).wipe();
     await index(env).remove(m.id);
+    gate.learn(m.id, false);
     return json({ ok: 1 }, 200, back);
   }
   return json({ e: "\uC694\uCCAD \uBAA8\uC591\uC774 \uB9DE\uC9C0 \uC54A\uC544\uC694." }, 400, back);
@@ -4379,6 +4474,9 @@ var Index = class extends DurableObject {
   }
   list(after, n) {
     return this.ctx.storage.sql.exec("SELECT id FROM teams WHERE id > ? ORDER BY id LIMIT ?", after, n).toArray().map((x) => x.id);
+  }
+  all() {
+    return this.list("", 1e4);
   }
   only() {
     return this.list("", 2).length < 2;
@@ -4462,11 +4560,12 @@ var Team = class extends DurableObject {
     const url = new URL(req.url), room = this.room;
     room.team = url.pathname.slice(3);
     if (!room.here()) return json({ e: "\uC5C6\uB294 \uD300\uC774\uC5D0\uC694." }, 404);
-    if (!room.admit(req.headers.get("cf-connecting-ip") || "-")) return json({ e: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD574 \uC8FC\uC138\uC694." }, 429);
+    const from = req.headers.get("cf-connecting-ip") || "-", ok = room.admit(from);
+    if (ok !== true) return json({ e: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD574 \uC8FC\uC138\uC694." }, 429, ok === "ban" ? { "x-ban": "1" } : {});
     const [client, ws] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ws);
     const c = this.conn(ws);
-    room.open(c, url.host);
+    room.open(c, url.host, from);
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, data) {

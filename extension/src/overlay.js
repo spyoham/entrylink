@@ -6,7 +6,7 @@
   const CSS = `
   :host { all: initial; }
   .box { position: fixed; overflow: hidden; pointer-events: none; z-index: 900; }
-  .cur { position: absolute; left: 0; top: 0; transition: transform .2s linear; will-change: transform; }
+  .cur { position: absolute; left: 0; top: 0; transition: transform .35s linear; will-change: transform; }
   .cur svg { display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
   .tag { position: absolute; left: 13px; top: 15px; font: 700 11px/1.5 "NanumGothic","Malgun Gothic",sans-serif; color: #fff; padding: 0 6px; border-radius: 4px; white-space: nowrap; }
   .sel { position: absolute; border: 2px solid; border-radius: 5px; }
@@ -25,7 +25,9 @@
     document.documentElement.appendChild(host);
     const box = sh.querySelector('.box'), bar = sh.querySelector('.bar');
     const curs = new Map(); // sid → { c, at, el, sel }
-    let mouse = null, lastSent = '', lastAt = 0;
+    let mouse = null, lastSent = '', lastCur = null, lastAt = 0;
+    // 손이 조금 떨린 것(6 안쪽)은 보내지 않는다
+    const still = (a, c) => !!a && !!c && a.sel === c.sel && a.x !== null && c.x !== null && Math.abs(a.x - c.x) < 6 && Math.abs(a.y - c.y) < 6;
 
     const board = () => { try { const e = E(); if ((e.playground.getViewMode ? e.playground.getViewMode() : e.playground.viewMode_) !== 'code' || e.isTextMode) return null; const ws = e.getMainWS(); return ws && ws.board && ws.board.code ? ws.board : null; } catch { return null; } };
     const offset = b => { const o = b.code.object; return (o && get.adapter._offsets.get('obj:' + o.id)) || [0, 0]; };
@@ -35,14 +37,13 @@
     window.addEventListener('pointermove', ev => { mouse = { x: ev.clientX, y: ev.clientY }; }, { capture: true, passive: true });
     document.addEventListener('pointerleave', () => { mouse = null; });
 
-    // 같은 오브젝트를 보는 사람이 있을 때만, 움직였을 때만 보낸다. 팀에 사람이 많으면 덜 자주 보낸다:
-    // 모두가 쉬지 않고 움직여도 서버가 1초에 받는 커서가 40개쯤을 넘지 않는다(무료 한도는 하루 요청 10만 번, 웹소켓 말 20개가 요청 1번)
+    // 같은 오브젝트를 보는 사람이 있을 때만, 움직였을 때만 보낸다. 간격은 util.js의 curGap(무료 한도를 아끼려고)
     function sendCursor() {
       const g = get.guest();
       if (!g || !g.link || !g.client || document.hidden) return;
-      if (!g.near(get.where()).length) { lastSent = ''; return; }
-      const now = Date.now();
-      if (now - lastAt < Math.max(150, g.people.size * 25)) return;
+      if (!g.near(get.where()).length) { lastSent = ''; lastCur = null; return; }
+      const now = Date.now(), gap = root.EtUtil.curGap(g.people.size, g.pace);
+      if (!gap || now - lastAt < gap) return;
       const b = board();
       let c = null;
       if (b && onObject(b)) {
@@ -52,8 +53,8 @@
         c = { x: inside ? Math.round((mouse.x - m.e) / m.a - off[0]) : null, y: inside ? Math.round((mouse.y - m.f) / m.d - off[1]) : null, sel };
       }
       const s = JSON.stringify(c);
-      if (s === lastSent) return;
-      lastSent = s; lastAt = now;
+      if (s === lastSent || still(lastCur, c)) return;
+      lastSent = s; lastCur = c; lastAt = now;
       g.link.send({ t: 'cur', c });
     }
     function onCursor(sid, c) { let x = curs.get(sid); if (!x) curs.set(sid, x = {}); x.c = c; x.at = Date.now(); }
@@ -79,7 +80,7 @@
           live.add(p.sid);
           const who = get.person(p.mid);
           if (!x.el || x.name !== who.name) { if (x.el) x.el.remove(); if (x.sel) x.sel.remove(); x.name = who.name; x.el = el('cur'); x.el.append(arrow(who.color), tag(who.name, who.color)); x.sel = el('sel'); x.sel.style.borderColor = who.color; x.sel.append(tag(who.name, who.color)); }
-          const show = x.c.x !== null && m && Date.now() - x.at < 120000;
+          const show = g.pace !== 0 && x.c.x !== null && m && Date.now() - x.at < 120000; // 커서를 쉬는 날은 멈춘 커서를 남기지 않는다
           x.el.hidden = !show;
           if (show) x.el.style.transform = `translate(${(x.c.x + off[0]) * m.a + m.e - r.left}px, ${(x.c.y + off[1]) * m.d + m.f - r.top}px)`;
           place(x.sel, x.c.sel ? rectOf(b, x.c.sel) : null, r);

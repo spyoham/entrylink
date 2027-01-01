@@ -4,7 +4,7 @@
   if (root.__entrylinkLoaded) return;
   root.__entrylinkLoaded = true;
   const { ErcSync: Sync, ErcEntry, ErcMerge: M, EtUtil: U, EtIdent: I, EtMerge: M3, EtRepo: R, EtGuest: G, EtNet: N, EtText: T, EtOverlay, EtUi } = root;
-  const VERSION = '2.0';
+  const VERSION = '2.2';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // 안 될 때 "문제 기록 복사"로 붙여 넣을 수 있게 최근 기록을 모아 둔다(작품 내용은 넣지 않음)
@@ -494,7 +494,9 @@
   };
   app.dropDevices = () => app.act('devices', { drop: true }, '이 브라우저만 남기고 모두 끊었어요. 전에 받은 복구 링크와 기기 링크도 못 쓰게 됐어요.');
   app.delTeam = async name => { await app.act('delTeam', { name }); };
-  app.diagnostics = () => [`엔트리링크 v${VERSION} · ${location.pathname} · ${app.phase}`, `연결 ${JSON.stringify(app.conn)} · 사람 ${app.guest ? app.guest.people.size : 0}`, `맞추기 ${JSON.stringify(client() ? client().status() : null)} · 멈춤 ${pauseReason || '-'}`, app.repo ? `커밋 ${app.repo.commits.size} · 조각 ${app.repo.has.size}` : '', navigator.userAgent, '--- 최근 기록 ---', ...diag].join('\n');
+  // 진단 정보는 남에게 붙여 보내는 글이라, 브라우저를 가려낼 만한 것은 빼고 크롬 판과 운영체제 종류만 적는다
+  const browserName = () => { const u = navigator.userAgent; return `Chrome ${/Chrome\/(\d+)/.exec(u)?.[1] || '?'} · ${/Windows|Mac OS|CrOS|Android|Linux/.exec(u)?.[0] || '?'}`; };
+  app.diagnostics = () => [`엔트리링크 v${VERSION} · ${location.pathname} · ${app.phase}`, `연결 ${JSON.stringify(app.conn)} · 사람 ${app.guest ? app.guest.people.size : 0}`, `맞추기 ${JSON.stringify(client() ? client().status() : null)} · 멈춤 ${pauseReason || '-'}`, app.repo ? `커밋 ${app.repo.commits.size} · 조각 ${app.repo.has.size}` : '', browserName(), '--- 최근 기록 ---', ...diag].join('\n');
 
   // ── 페이지가 닫히거나 새로 열릴 때 ──
   // 엔트리는 새 작품을 처음 저장하면 그 작품 주소로 페이지를 새로 연다. 같은 작품이면 같은 브랜치에 다시 들어간다
@@ -525,6 +527,6 @@
     }
   })().catch(e => { log('시작', e); ui.toast(e.message, 'warn'); });
 
-  // 시험에서만 안을 들여다본다(test/). 평소에는 다른 스크립트가 팀 열쇠를 쉽게 집어 가지 못하게 내놓지 않는다
-  try { if (localStorage.getItem('entrylink-test') === '1') root.__entrylink = { app, adapter, overlay, ui, version: VERSION }; } catch { /* 저장소 없음 */ }
+  // 아래 줄은 시험(test/browser.mjs)이 확장을 베낀 사본에서만 안을 들여다보는 한 줄로 바꾼다. 배포하는 확장에는 그 길이 없다
+  // (시험 자리)
 })(typeof self !== 'undefined' ? self : this);

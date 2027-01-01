@@ -42,14 +42,16 @@ export default {
     if (TEAM.test(id) && req.method === 'GET') {
       if (!ok) return json({ e: '여기서는 부를 수 없어요.' }, 403); // 다른 사이트가 방문자의 브라우저로 붙는 것을 막는다
       if ((req.headers.get('upgrade') || '').toLowerCase() !== 'websocket') return json({ e: '웹소켓만 됩니다.' }, 426);
-      if (!gate.hit('i' + ip, GATE.ip)) return busy();
-      const may = gate.may(id, { teams: teamsOf(env), ip });
+      if (gate.isBanned(ip + '|' + id) || !gate.hit('i' + ip, GATE.ip)) return busy();
+      const may = await gate.may(id, () => index(env).all());
       if (may === false) return nobody();
       if (may === null || !gate.hit('t' + id, GATE.team)) return busy();
       const r = await team(env, id).fetch(req);
-      if (r.status !== 101 && r.status !== 404) return r;
-      gate.learn(id, r.status === 101);
-      return r.status === 101 ? r : nobody();
+      // 이 주소가 이 팀의 본인 확인에 거듭 실패했다: 한동안 여기서 돌려보낸다. 같은 주소(학교 등)의 다른 팀에는 미치지 않는다
+      if (r.headers.get('x-ban')) { gate.ban(ip + '|' + id); return busy(); }
+      if (r.status !== 404) return r;
+      gate.learn(id, false); // 다른 실행기에서 지운 팀
+      return nobody();
     }
     return json({ e: '없는 주소예요.' }, 404, cors);
   },
@@ -85,6 +87,7 @@ async function create(req, env, cors) {
   const id = U.rid(16);
   if (!await index(env).add(id, teamsOf(env))) return json({ e: '이 서버에 만들 수 있는 팀 수를 다 썼어요.' }, 409, cors);
   try { await team(env, id).create({ id, pub: m.pub, name: String(m.name || ''), teamName: String(m.team || '') }); } catch (e) { log('팀 만들기', e); await index(env).remove(id); return json({ e: '팀을 만들지 못했어요. 서버의 하루 무료 한도가 찼을 수 있어요.' }, 500, cors); }
+  gate.learn(id, true);
   return json({ id }, 200, cors);
 }
 
@@ -99,7 +102,7 @@ async function admin(req, env, back) {
   }
   if (m.do === 'del' && TEAM.test(m.id)) {
     if (!await index(env).has(m.id)) return json({ e: '없는 팀이에요.' }, 404, back);
-    await team(env, m.id).wipe(); await index(env).remove(m.id);
+    await team(env, m.id).wipe(); await index(env).remove(m.id); gate.learn(m.id, false);
     return json({ ok: 1 }, 200, back);
   }
   return json({ e: '요청 모양이 맞지 않아요.' }, 400, back);
@@ -120,6 +123,7 @@ export class Index extends DurableObject {
   async add(id, max) { await this.tidy(); const sql = this.ctx.storage.sql; if (sql.exec('SELECT COUNT(*) AS n FROM teams').one().n >= max) return false; sql.exec('INSERT INTO teams VALUES (?, ?)', id, Date.now()); return true; }
   has(id) { return this.ctx.storage.sql.exec('SELECT id FROM teams WHERE id = ?', id).toArray().length > 0; }
   list(after, n) { return this.ctx.storage.sql.exec('SELECT id FROM teams WHERE id > ? ORDER BY id LIMIT ?', after, n).toArray().map(x => x.id); }
+  all() { return this.list('', 10000); }
   only() { return this.list('', 2).length < 2; }
   remove(id) { for (const t of ['teams', 'used']) this.ctx.storage.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id); }
 }
@@ -163,11 +167,12 @@ export class Team extends DurableObject {
     const url = new URL(req.url), room = this.room;
     room.team = url.pathname.slice(3);
     if (!room.here()) return json({ e: '없는 팀이에요.' }, 404); // Worker가 기억해 두고 이 번호를 다시 보내지 않는다
-    if (!room.admit(req.headers.get('cf-connecting-ip') || '-')) return json({ e: '잠시 뒤 다시 해 주세요.' }, 429);
+    const from = req.headers.get('cf-connecting-ip') || '-', ok = room.admit(from);
+    if (ok !== true) return json({ e: '잠시 뒤 다시 해 주세요.' }, 429, ok === 'ban' ? { 'x-ban': '1' } : {});
     const [client, ws] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ws);
     const c = this.conn(ws);
-    room.open(c, url.host);
+    room.open(c, url.host, from);
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, data) { await this.room.message(this.conn(ws), data); }
