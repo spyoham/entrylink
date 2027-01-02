@@ -61,21 +61,23 @@
 
 한 명만 하면 됩니다. 서버 하나에 팀을 여러 개 만들 수 있습니다. 무료 [Cloudflare](https://dash.cloudflare.com/sign-up) 계정만 있으면 되고, 명령을 칠 필요가 없습니다. 방법은 둘입니다.
 
-| | 더블클릭 (Windows) | 확장 안에서 (어느 컴퓨터나) |
+| | 더블클릭 (Windows·Mac) | 확장 안에서 (어느 컴퓨터나) |
 |---|---|---|
 | 로그인 | 브라우저에서 **허용** 한 번 | Cloudflare **토큰**을 만들어 붙여 넣기 |
 | 필요한 것 | ZIP 내려받기(Node.js는 알아서 받음) | 확장만 |
 
-#### 더블클릭으로 올리기 (Windows)
+#### 더블클릭으로 올리기 (Windows·Mac)
 
 1. [Cloudflare](https://dash.cloudflare.com/sign-up)에 가입하고 **확인 메일의 링크를 누릅니다.**
 2. 이 페이지 위의 **Code → Download ZIP**을 받아 **압축을 풉니다.**
-3. 푼 폴더의 **`서버 올리기.cmd`**를 두 번 누릅니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**.
+3. 푼 폴더에서 내 컴퓨터에 맞는 파일을 두 번 누릅니다.
+   - **Windows**: **`서버 올리기.cmd`**. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**.
+   - **Mac**(macOS 13.5 이상): **`서버 올리기.command`**. 열 수 없다는 창이 뜨면 닫고, **시스템 설정 → 개인정보 보호 및 보안**을 아래로 내려 **그래도 열기**를 누릅니다. 안 되면 **터미널** 앱을 열어 `bash `(뒤에 한 칸 띄우기)를 치고, 이 파일을 창에 끌어다 놓은 뒤 Enter를 누릅니다.
 4. 창의 안내를 따라 Enter를 누르면 브라우저가 열립니다. 로그인하고 **Allow(허용)**를 누릅니다. 처음 쓰는 계정이면 창에서 주소 이름(`○○.workers.dev`)을 묻습니다(실명·학교 이름은 피하세요).
 5. 끝나면 **만들기 주소가 복사돼 있습니다.** 팀을 만들 때 붙여 넣으세요. 확장의 **내 서버**에서도 보려면 **열쇠 파일 불러오기**로 `server` 폴더의 `MY-KEY.txt`와 `ADMIN-KEY.txt`를 고릅니다.
 
 - **새 판으로 바꾸기**: 새 ZIP을 받아 풀고 다시 두 번 누르면 됩니다. 같은 컴퓨터면 만들기 주소가 그대로이고, 팀과 작품은 남습니다. 다른 컴퓨터에서는 먼저 옛 `MY-KEY.txt`와 `ADMIN-KEY.txt`를 새 `server` 폴더에 넣으세요.
-- 도구가 하는 일: Node.js 22.19 이상이 없으면 [nodejs.org](https://nodejs.org)의 공식 파일을 받아 검사값을 맞춰 보고 `%LOCALAPPDATA%\entrylink`에 둡니다(설치하지 않습니다) → Cloudflare의 도구(wrangler)를 설치 스크립트 없이 받습니다 → 올립니다. 열쇠 사본도 그곳에 둡니다.
+- 도구가 하는 일: Node.js 22.19 이상이 없으면 [nodejs.org](https://nodejs.org)의 공식 파일을 받아 검사값을 맞춰 보고 따로 둡니다(설치하지 않습니다. Windows는 `%LOCALAPPDATA%\entrylink`, Mac은 `~/Library/Application Support/entrylink`) → Cloudflare의 도구(wrangler)를 설치 스크립트 없이 받습니다 → 올립니다. 열쇠 사본도 그곳에 둡니다.
 - Cloudflare 로그인은 이 컴퓨터에 남습니다. **여럿이 쓰는 컴퓨터**면 끝에 묻는 말에 `y`를 치세요.
 - 이 도구는 내 Cloudflare 계정의 권한을 받으므로, **이 저장소에서 직접 받은 것만** 실행하세요. 남이 보내 준 ZIP은 쓰지 마세요.
 
@@ -347,6 +349,7 @@ server/
   public/         첫 화면(한도를 쓰지 않음)
   setup.mjs       서버 올리기      teams.mjs  팀 목록 보기·지우기
   easy.ps1        '서버 올리기.cmd'가 돌리는 것: Node.js 받기 → 설치 → setup.mjs
+  easy.sh         '서버 올리기.command'가 돌리는 것(Mac, 같은 차례)
   pack.mjs        확장에 넣을 꾸러미 만들기: 진짜 wrangler가 보내는 것을 받아 적는다(Cloudflare에 닿지 않음)
 test/
   unit.mjs        엔트리 없이: 합치기, 여러 명, 서버가 죽고 잠들 때, 확장을 고친 사람의 공격, 40명
